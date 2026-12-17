@@ -1,0 +1,239 @@
+# Local environment for TalentLens.
+#
+#   cp .env.example .env        # then set real values
+#   docker compose up -d        # infrastructure only
+#   docker compose --profile apps up -d --build   # infrastructure + all services
+#
+# Host ports bind to 127.0.0.1 only. Security is relaxed for local development
+# (Elasticsearch without TLS/auth, Keycloak in dev mode); do not reuse this file for deployment.
+
+name: talentlens
+
+x-service-env: &service-env
+  POSTGRES_HOST: postgres
+  TALENTLENS_DB_USER: ${TALENTLENS_DB_USER:?set TALENTLENS_DB_USER in .env}
+  TALENTLENS_DB_PASSWORD: ${TALENTLENS_DB_PASSWORD:?set TALENTLENS_DB_PASSWORD in .env}
+  KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+  # Tokens carry the browser-facing issuer; keys are fetched over the internal network.
+  KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/talentlens
+  KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/talentlens/protocol/openid-connect/certs
+
+x-service-depends: &service-depends
+  postgres:
+    condition: service_healthy
+  kafka-init:
+    condition: service_completed_successfully
+  keycloak:
+    condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set POSTGRES_SUPERUSER_PASSWORD in .env}
+      TALENTLENS_DB_USER: ${TALENTLENS_DB_USER:?set TALENTLENS_DB_USER in .env}
+      TALENTLENS_DB_PASSWORD: ${TALENTLENS_DB_PASSWORD:?set TALENTLENS_DB_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    healthcheck:
+      # TCP check: during first-time init the server only listens on a Unix socket.
+      test: ["CMD-SHELL", "pg_isready -h localhost -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:29092,CONTROLLER://:29093,EXTERNAL://:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    ports:
+      - "127.0.0.1:9092:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  kafka-init:
+    image: apache/kafka:4.4.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/scripts/create-topics.sh"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    volumes:
+      - ./infra/kafka/create-topics.sh:/scripts/create-topics.sh:ro
+    restart: "no"
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.5.8
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' > /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 18
+
+  # MinIO no longer publishes free images on Docker Hub; Chainguard's build is maintained and
+  # free, but only the `latest` tags are public.
+  minio:
+    image: chainguard/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio-data:/data
+
+  minio-init:
+    image: chainguard/minio-client:latest-dev
+    depends_on:
+      - minio
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" > /dev/null 2>&1; do
+          echo "waiting for minio"; sleep 2
+        done
+        mc mb --ignore-existing local/resumes
+        mc anonymous set none local/resumes
+    restart: "no"
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:?set KEYCLOAK_ADMIN_USER in .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KC_HOSTNAME: http://localhost:8180
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      # Substituted into realm-export.json on import.
+      TALENTLENS_DEMO_PASSWORD: ${TALENTLENS_DEMO_PASSWORD:?set TALENTLENS_DEMO_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:8180:8080"
+    volumes:
+      - ./infra/keycloak/realm-export.json:/opt/keycloak/data/import/talentlens-realm.json:ro
+    healthcheck:
+      # The image has no curl; probe the management port with bash's /dev/tcp.
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/localhost/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"UP"' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  ats-service:
+    profiles: [apps]
+    build:
+      context: .
+      args:
+        MODULE: ats-service
+    environment:
+      <<: *service-env
+    depends_on: *service-depends
+    ports:
+      - "127.0.0.1:8081:8081"
+
+  resume-service:
+    profiles: [apps]
+    build:
+      context: .
+      args:
+        MODULE: resume-service
+    environment:
+      <<: *service-env
+    depends_on:
+      <<: *service-depends
+      minio-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8082:8082"
+
+  matching-service:
+    profiles: [apps]
+    build:
+      context: .
+      args:
+        MODULE: matching-service
+    environment:
+      <<: *service-env
+      ELASTICSEARCH_URIS: http://elasticsearch:9200
+    depends_on:
+      <<: *service-depends
+      elasticsearch:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8083:8083"
+
+  evaluation-service:
+    profiles: [apps]
+    build:
+      context: .
+      args:
+        MODULE: evaluation-service
+    environment:
+      <<: *service-env
+    depends_on: *service-depends
+    ports:
+      - "127.0.0.1:8084:8084"
+
+  api-gateway:
+    profiles: [apps]
+    build:
+      context: .
+      args:
+        MODULE: api-gateway
+    environment:
+      KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/talentlens
+      KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/talentlens/protocol/openid-connect/certs
+      ATS_SERVICE_URL: http://ats-service:8081
+      RESUME_SERVICE_URL: http://resume-service:8082
+      MATCHING_SERVICE_URL: http://matching-service:8083
+      EVALUATION_SERVICE_URL: http://evaluation-service:8084
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  postgres-data:
+  kafka-data:
+  elasticsearch-data:
+  minio-data:

@@ -1,0 +1,431 @@
+# Data model
+
+Each service owns its own database. Services never read another service's tables; they keep local copies (read models) built from events.
+
+Conventions for every table:
+
+- Primary keys are `UUID` (generated in the application, UUIDv7 for time ordering)
+- `created_at` and `updated_at` are `TIMESTAMPTZ`, set by JPA auditing
+- Enums are stored as `VARCHAR` with a `CHECK` constraint (readable, easy to migrate)
+- Optimistic locking with a `version BIGINT` column on mutable aggregates
+- Every service also has `outbox_events` and `processed_events` (shown once at the end)
+
+---
+
+## ats-service (`ats_db`)
+
+```mermaid
+erDiagram
+    APP_USER ||--o{ JOB : "hiring manager of"
+    JOB ||--o{ JOB_SKILL : requires
+    JOB ||--o{ APPLICATION : receives
+    CANDIDATE ||--o{ APPLICATION : submits
+    APPLICATION ||--o{ STAGE_HISTORY : tracks
+    APPLICATION ||--o{ NOTE : has
+    APP_USER ||--o{ NOTE : writes
+
+    APP_USER {
+        uuid id PK "Keycloak subject"
+        varchar email UK
+        varchar display_name
+        varchar role
+    }
+    JOB {
+        uuid id PK
+        varchar title
+        varchar department
+        varchar location
+        varchar employment_type
+        text description
+        int min_years_experience
+        varchar status
+        uuid hiring_manager_id FK
+        uuid created_by FK
+        timestamptz published_at
+        bigint version
+    }
+    JOB_SKILL {
+        uuid id PK
+        uuid job_id FK
+        varchar skill_name "normalized"
+        varchar requirement "REQUIRED or PREFERRED"
+        smallint importance "1 to 5"
+    }
+    CANDIDATE {
+        uuid id PK
+        varchar first_name
+        varchar last_name
+        varchar email UK
+        varchar phone
+        varchar location
+        varchar linkedin_url
+        varchar source
+        uuid latest_resume_id
+        varchar resume_status
+        boolean consent_given
+        timestamptz last_activity_at
+    }
+    APPLICATION {
+        uuid id PK
+        uuid job_id FK
+        uuid candidate_id FK
+        uuid resume_id
+        varchar stage
+        varchar rejection_reason
+        timestamptz applied_at
+        bigint version
+    }
+    STAGE_HISTORY {
+        uuid id PK
+        uuid application_id FK
+        varchar from_stage
+        varchar to_stage
+        uuid changed_by FK
+        varchar reason
+        timestamptz changed_at
+    }
+    NOTE {
+        uuid id PK
+        uuid application_id FK
+        uuid author_id FK
+        text body
+        timestamptz created_at
+    }
+```
+
+### Key constraints and enums
+
+| Table | Rule |
+|-------|------|
+| `job.status` | `DRAFT`, `OPEN`, `CLOSED` |
+| `job.employment_type` | `FULL_TIME`, `PART_TIME`, `CONTRACT`, `INTERNSHIP` |
+| `job_skill` | `UNIQUE (job_id, skill_name)` |
+| `candidate.email` | `UNIQUE`, stored lowercase |
+| `candidate.source` | `REFERRAL`, `LINKEDIN`, `CAREERS_PAGE`, `AGENCY`, `OTHER` |
+| `application` | `UNIQUE (job_id, candidate_id)`; a candidate applies to a job once |
+| `application.stage` | `APPLIED`, `SCREENING`, `INTERVIEW`, `OFFER`, `HIRED`, `REJECTED`, `WITHDRAWN` |
+
+### Allowed stage transitions
+
+```mermaid
+stateDiagram-v2
+    [*] --> APPLIED
+    APPLIED --> SCREENING
+    SCREENING --> INTERVIEW
+    INTERVIEW --> OFFER
+    OFFER --> HIRED
+    APPLIED --> REJECTED
+    SCREENING --> REJECTED
+    INTERVIEW --> REJECTED
+    OFFER --> REJECTED
+    APPLIED --> WITHDRAWN
+    SCREENING --> WITHDRAWN
+    INTERVIEW --> WITHDRAWN
+    OFFER --> WITHDRAWN
+    HIRED --> [*]
+    REJECTED --> [*]
+    WITHDRAWN --> [*]
+```
+
+Enforced in the domain (`Application.moveTo(stage, actor, reason)`), not in the controller. `REJECTED` requires a reason. Only `HIRING_MANAGER` or `ADMIN` can move to `OFFER` or `HIRED`.
+
+### Indexes
+
+- `application (job_id, stage)` for pipeline views
+- `application (candidate_id)`
+- `stage_history (application_id, changed_at)`
+- `job (status, hiring_manager_id)`
+
+---
+
+## resume-service (`resume_db`)
+
+```mermaid
+erDiagram
+    RESUME ||--o| PARSED_RESUME : produces
+    PARSED_RESUME ||--o{ RESUME_SKILL : lists
+    PARSED_RESUME ||--o{ RESUME_EXPERIENCE : lists
+    PARSED_RESUME ||--o{ RESUME_EDUCATION : lists
+
+    RESUME {
+        uuid id PK
+        uuid candidate_id
+        varchar storage_key "MinIO object key"
+        varchar original_filename
+        varchar content_type
+        bigint size_bytes
+        char sha256 "dedupe"
+        varchar status
+        int parse_attempts
+        text error_message
+        uuid uploaded_by
+        timestamptz uploaded_at
+        timestamptz parsed_at
+    }
+    PARSED_RESUME {
+        uuid resume_id PK, FK
+        text raw_text
+        text anonymized_text "contact details stripped"
+        numeric total_years_experience
+        varchar highest_education_level
+        varchar parser_version
+    }
+    RESUME_SKILL {
+        uuid id PK
+        uuid resume_id FK
+        varchar skill_name "normalized"
+        numeric confidence "0 to 1"
+        varchar source_section
+        int mention_count
+    }
+    RESUME_EXPERIENCE {
+        uuid id PK
+        uuid resume_id FK
+        varchar company
+        varchar title
+        date start_date
+        date end_date "null = current"
+        text summary
+    }
+    RESUME_EDUCATION {
+        uuid id PK
+        uuid resume_id FK
+        varchar institution
+        varchar degree
+        varchar level
+        varchar field_of_study
+        smallint graduation_year
+    }
+```
+
+| Table | Rule |
+|-------|------|
+| `resume.status` | `UPLOADED`, `PARSING`, `PARSED`, `FAILED` |
+| `resume.content_type` | `application/pdf` or DOCX MIME type only; max 5 MB |
+| `resume` | `UNIQUE (candidate_id, sha256)` so re-uploading the same file is a no-op |
+| `resume_education.level` | `HIGH_SCHOOL`, `DIPLOMA`, `BACHELORS`, `MASTERS`, `DOCTORATE`, `OTHER` |
+| `resume_skill` | `UNIQUE (resume_id, skill_name)` |
+
+`raw_text` is kept so resumes can be re-parsed when `parser_version` changes.
+
+---
+
+## matching-service (`matching_db` + Elasticsearch)
+
+```mermaid
+erDiagram
+    JOB_PROFILE ||--o{ MATCH_SCORE : "scored against"
+    JOB_PROFILE ||--o| SCORING_WEIGHTS : overrides
+    APPLICATION_REF ||--o| MATCH_SCORE : has
+
+    JOB_PROFILE {
+        uuid job_id PK
+        varchar title
+        text description
+        jsonb required_skills "name + importance"
+        jsonb preferred_skills
+        int min_years_experience
+        varchar status
+        bigint source_version
+    }
+    APPLICATION_REF {
+        uuid application_id PK
+        uuid job_id
+        uuid candidate_id
+        uuid resume_id
+        varchar stage
+    }
+    MATCH_SCORE {
+        uuid id PK
+        uuid application_id FK, UK
+        uuid job_id
+        uuid candidate_id
+        varchar status
+        numeric total_score "0 to 100"
+        jsonb components
+        jsonb explanation
+        varchar algorithm_version
+        timestamptz computed_at
+    }
+    SCORING_WEIGHTS {
+        uuid id PK
+        uuid job_id "null = global default"
+        numeric required_skills_weight
+        numeric preferred_skills_weight
+        numeric experience_weight
+        numeric text_relevance_weight
+        uuid updated_by
+    }
+```
+
+| Table | Rule |
+|-------|------|
+| `match_score.status` | `PENDING_RESUME`, `COMPUTED`, `STALE`, `FAILED` |
+| `scoring_weights` | Weights must sum to 1.0 (checked in the domain and with a `CHECK` constraint); `UNIQUE (job_id)` |
+| `match_score` | Index on `(job_id, total_score DESC)` for the ranking query |
+
+Example `components` and `explanation`:
+
+```json
+{
+  "components": {
+    "requiredSkills":  { "score": 0.80, "weight": 0.50, "matched": ["java", "spring boot", "postgresql", "kafka"], "missing": ["kubernetes"] },
+    "preferredSkills": { "score": 0.50, "weight": 0.15, "matched": ["docker"], "missing": ["aws"] },
+    "experience":      { "score": 1.00, "weight": 0.20, "candidateYears": 6.5, "requiredYears": 5 },
+    "textRelevance":   { "score": 0.72, "weight": 0.15 }
+  },
+  "explanation": [
+    "Matches 4 of 5 required skills (missing: Kubernetes).",
+    "Matches 1 of 2 preferred skills (missing: AWS).",
+    "Has 6.5 years of experience; the role asks for 5.",
+    "Resume text is a strong fit for the job description."
+  ]
+}
+```
+
+### Elasticsearch index: `candidate_profiles`
+
+Contains **no personal identifiers**. One document per parsed resume.
+
+```json
+{
+  "mappings": {
+    "properties": {
+      "resumeId":               { "type": "keyword" },
+      "candidateId":            { "type": "keyword" },
+      "skills":                 { "type": "keyword" },
+      "totalYearsExperience":   { "type": "float" },
+      "highestEducationLevel":  { "type": "keyword" },
+      "jobTitles":              { "type": "text" },
+      "anonymizedText":         { "type": "text", "analyzer": "english" },
+      "parserVersion":          { "type": "keyword" },
+      "indexedAt":              { "type": "date" }
+    }
+  }
+}
+```
+
+`candidateId` is an opaque UUID used only to join results back to applications.
+
+---
+
+## evaluation-service (`evaluation_db`)
+
+```mermaid
+erDiagram
+    SCORECARD_TEMPLATE ||--o{ TEMPLATE_COMPETENCY : defines
+    INTERVIEW ||--o| SCORECARD : produces
+    SCORECARD ||--o{ SCORECARD_RATING : contains
+    TEMPLATE_COMPETENCY ||--o{ SCORECARD_RATING : "rated in"
+    APPLICATION_REF ||--o{ INTERVIEW : has
+    APPLICATION_REF ||--o| EVALUATION_SUMMARY : summarized
+
+    SCORECARD_TEMPLATE {
+        uuid id PK
+        uuid job_id UK
+        varchar name
+        uuid created_by
+        bigint version
+    }
+    TEMPLATE_COMPETENCY {
+        uuid id PK
+        uuid template_id FK
+        varchar name
+        text description
+        text rating_guide "what 1-4 means"
+        numeric weight
+        smallint display_order
+    }
+    APPLICATION_REF {
+        uuid application_id PK
+        uuid job_id
+        uuid candidate_id
+        varchar stage
+    }
+    INTERVIEW {
+        uuid id PK
+        uuid application_id FK
+        uuid interviewer_id
+        varchar interview_type
+        timestamptz scheduled_at
+        varchar status
+    }
+    SCORECARD {
+        uuid id PK
+        uuid interview_id FK, UK
+        uuid interviewer_id
+        uuid template_id FK
+        varchar status
+        varchar recommendation
+        text summary
+        timestamptz submitted_at
+        bigint version
+    }
+    SCORECARD_RATING {
+        uuid id PK
+        uuid scorecard_id FK
+        uuid competency_id FK
+        smallint rating "1 to 4"
+        text evidence
+    }
+    EVALUATION_SUMMARY {
+        uuid application_id PK, FK
+        int submitted_count
+        int pending_count
+        numeric weighted_average "1 to 4"
+        jsonb competency_averages
+        jsonb recommendation_counts
+        boolean high_disagreement
+        timestamptz updated_at
+    }
+```
+
+| Table | Rule |
+|-------|------|
+| `interview.interview_type` | `PHONE_SCREEN`, `TECHNICAL`, `SYSTEM_DESIGN`, `BEHAVIORAL`, `HIRING_MANAGER` |
+| `interview.status` | `SCHEDULED`, `COMPLETED`, `CANCELLED` |
+| `scorecard.status` | `DRAFT`, `SUBMITTED` (submitted scorecards are immutable) |
+| `scorecard.recommendation` | `STRONG_NO`, `NO`, `YES`, `STRONG_YES` (no neutral option on purpose) |
+| `scorecard_rating` | `UNIQUE (scorecard_id, competency_id)`; `rating BETWEEN 1 AND 4` |
+| `template_competency` | Weights within a template sum to 1.0 |
+
+Aggregation rules are in [Matching and scorecards](05-matching-and-scorecards.md#scorecard-aggregation).
+
+---
+
+## Shared tables (every service)
+
+```sql
+CREATE TABLE outbox_events (
+    id             UUID PRIMARY KEY,
+    aggregate_type VARCHAR(64)  NOT NULL,
+    aggregate_id   UUID         NOT NULL,
+    event_type     VARCHAR(128) NOT NULL,
+    event_version  INT          NOT NULL,
+    payload        JSONB        NOT NULL,
+    trace_id       VARCHAR(64),
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    published_at   TIMESTAMPTZ
+);
+CREATE INDEX idx_outbox_unpublished ON outbox_events (created_at) WHERE published_at IS NULL;
+
+CREATE TABLE processed_events (
+    event_id     UUID PRIMARY KEY,
+    event_type   VARCHAR(128) NOT NULL,
+    processed_at TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+```
+
+## Skill taxonomy
+
+Lives in the `common` module as `skills-taxonomy.json` so `ats-service` (job skills) and `resume-service` (extraction) normalize skills the same way:
+
+```json
+[
+  { "name": "spring boot", "category": "framework", "aliases": ["springboot", "spring-boot"] },
+  { "name": "postgresql",  "category": "database",  "aliases": ["postgres", "psql", "pgsql"] },
+  { "name": "kubernetes",  "category": "devops",    "aliases": ["k8s"] }
+]
+```
+
+Start with about 200 common tech skills. Move it into a database table managed by `ADMIN` in a later phase if needed.

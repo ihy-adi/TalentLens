@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: ats-service
+  config:
+    import:
+      - classpath:talentlens-defaults.yml
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/ats_db
+  flyway:
+    locations: classpath:db/migration/common,classpath:db/migration/ats
+
+server:
+  port: ${SERVER_PORT:8081}

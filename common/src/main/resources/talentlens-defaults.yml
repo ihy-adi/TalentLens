@@ -1,0 +1,50 @@
+# Shared defaults, imported by every service with
+#   spring.config.import: classpath:talentlens-defaults.yml
+# Imported values take precedence over the importing file, so services must not redefine these keys;
+# override them with environment variables instead.
+
+spring:
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    username: ${TALENTLENS_DB_USER:talentlens_app}
+    password: ${TALENTLENS_DB_PASSWORD}
+  jpa:
+    open-in-view: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      group-id: ${spring.application.name}
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Tokens are always issued for the browser-facing URL. Inside Docker the keys are fetched
+          # from the internal hostname instead, so the two settings are configured separately.
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8180/realms/talentlens}
+          jwk-set-uri: ${KEYCLOAK_JWK_SET_URI:http://localhost:8180/realms/talentlens/protocol/openid-connect/certs}
+          audiences: talentlens-api
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: ${spring.application.name}

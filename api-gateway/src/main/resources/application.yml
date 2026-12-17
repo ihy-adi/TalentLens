@@ -1,0 +1,37 @@
+spring:
+  application:
+    name: api-gateway
+  config:
+    import:
+      - classpath:talentlens-defaults.yml
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            # Must come before ats-service, which owns the rest of /candidates.
+            - id: resume-service-candidate-resumes
+              uri: ${RESUME_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/v1/candidates/*/resumes
+            - id: ats-service
+              uri: ${ATS_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/jobs/**,/api/v1/candidates/**,/api/v1/applications/**
+            - id: resume-service
+              uri: ${RESUME_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/v1/resumes/**
+            - id: matching-service
+              uri: ${MATCHING_SERVICE_URL:http://localhost:8083}
+              predicates:
+                - Path=/api/v1/matching/**
+            - id: evaluation-service
+              uri: ${EVALUATION_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/api/v1/evaluation/**
+
+server:
+  port: ${SERVER_PORT:8080}

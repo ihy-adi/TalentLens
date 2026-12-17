@@ -1,0 +1,5 @@
+com.talentlens.common.error.ErrorHandlingAutoConfiguration
+com.talentlens.common.openapi.OpenApiAutoConfiguration
+com.talentlens.common.outbox.OutboxAutoConfiguration
+com.talentlens.common.security.ResourceServerSecurityAutoConfiguration
+com.talentlens.common.skills.SkillTaxonomyAutoConfiguration

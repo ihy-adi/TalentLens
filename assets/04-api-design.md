@@ -1,0 +1,239 @@
+# API design
+
+All endpoints sit behind the gateway at `/api/v1/...`. The gateway routes by path prefix:
+
+| Prefix | Service |
+|--------|---------|
+| `/api/v1/jobs`, `/api/v1/candidates`, `/api/v1/applications` | `ats-service` |
+| `/api/v1/resumes` | `resume-service` |
+| `/api/v1/matching/...` | `matching-service` |
+| `/api/v1/evaluation/...` | `evaluation-service` |
+
+Every request needs `Authorization: Bearer <JWT>`.
+
+## Conventions
+
+- JSON, `camelCase` fields, ISO 8601 timestamps in UTC
+- Pagination: `?page=0&size=20&sort=appliedAt,desc` returning `{ "content": [...], "page": { "number", "size", "totalElements", "totalPages" } }`
+- `POST` returns `201 Created` with a `Location` header
+- Optimistic locking: responses include `ETag`; updates send `If-Match` and get `412` on conflict
+- Idempotent creates accept an optional `Idempotency-Key` header
+
+## ats-service
+
+### Jobs
+
+| Method | Path | Roles | Description |
+|--------|------|-------|-------------|
+| `POST` | `/jobs` | RECRUITER, ADMIN | Create a draft job |
+| `GET` | `/jobs` | all | List jobs; filters `status`, `department`, `hiringManagerId`, `q` |
+| `GET` | `/jobs/{jobId}` | all | Job details with skills |
+| `PUT` | `/jobs/{jobId}` | RECRUITER, ADMIN | Update job (title, description, skills, years) |
+| `POST` | `/jobs/{jobId}/publish` | RECRUITER, ADMIN | `DRAFT → OPEN` |
+| `POST` | `/jobs/{jobId}/close` | RECRUITER, HIRING_MANAGER, ADMIN | `OPEN → CLOSED` |
+| `GET` | `/jobs/{jobId}/pipeline` | RECRUITER, HIRING_MANAGER | Count of applications per stage |
+
+Create job request:
+
+```json
+{
+  "title": "Senior Backend Engineer",
+  "department": "Platform",
+  "location": "Bengaluru (hybrid)",
+  "employmentType": "FULL_TIME",
+  "description": "We build event-driven services in Java...",
+  "minYearsExperience": 5,
+  "hiringManagerId": "0b9e...",
+  "skills": [
+    { "name": "Java",        "requirement": "REQUIRED",  "importance": 5 },
+    { "name": "Spring Boot", "requirement": "REQUIRED",  "importance": 5 },
+    { "name": "Kafka",       "requirement": "REQUIRED",  "importance": 3 },
+    { "name": "AWS",         "requirement": "PREFERRED", "importance": 2 }
+  ]
+}
+```
+
+### Candidates
+
+| Method | Path | Roles | Description |
+|--------|------|-------|-------------|
+| `POST` | `/candidates` | RECRUITER, ADMIN | Create candidate; `409` if email exists (response links the existing one) |
+| `GET` | `/candidates` | RECRUITER, ADMIN | Search by `q` (name/email), `source` |
+| `GET` | `/candidates/{candidateId}` | RECRUITER, HIRING_MANAGER, ADMIN | Profile with applications and resume status |
+| `PATCH` | `/candidates/{candidateId}` | RECRUITER, ADMIN | Update contact fields |
+| `DELETE` | `/candidates/{candidateId}` | ADMIN | Erase candidate data everywhere (emits `CandidateDeleted`) |
+
+### Applications
+
+| Method | Path | Roles | Description |
+|--------|------|-------|-------------|
+| `POST` | `/applications` | RECRUITER, ADMIN | `{ jobId, candidateId, resumeId }`; job must be `OPEN` |
+| `GET` | `/applications` | RECRUITER, HIRING_MANAGER | Filters `jobId`, `stage`, `candidateId` |
+| `GET` | `/applications/{applicationId}` | RECRUITER, HIRING_MANAGER | Details with current stage |
+| `POST` | `/applications/{applicationId}/stage` | RECRUITER, HIRING_MANAGER, ADMIN | `{ toStage, reason }`; validated against the state machine |
+| `GET` | `/applications/{applicationId}/history` | RECRUITER, HIRING_MANAGER | Stage history |
+| `POST` | `/applications/{applicationId}/notes` | RECRUITER, HIRING_MANAGER | Add a note |
+| `GET` | `/applications/{applicationId}/notes` | RECRUITER, HIRING_MANAGER | List notes |
+
+## resume-service
+
+| Method | Path | Roles | Description |
+|--------|------|-------|-------------|
+| `POST` | `/resumes` | RECRUITER, ADMIN | `multipart/form-data`: `file`, `candidateId`. Returns `202 Accepted` with `status: UPLOADED` |
+| `GET` | `/resumes/{resumeId}` | RECRUITER, HIRING_MANAGER | Metadata and status |
+| `GET` | `/resumes/{resumeId}/parsed` | RECRUITER, HIRING_MANAGER | Structured profile (skills, experience, education) |
+| `GET` | `/resumes/{resumeId}/download` | RECRUITER, HIRING_MANAGER, INTERVIEWER* | Returns a presigned URL valid for 5 minutes |
+| `POST` | `/resumes/{resumeId}/reparse` | ADMIN | Re-run parsing (for example after a parser upgrade) |
+| `GET` | `/candidates/{candidateId}/resumes` | RECRUITER | All resumes for a candidate |
+
+\* Interviewers only for candidates they are assigned to interview.
+
+Parsed resume response:
+
+```json
+{
+  "resumeId": "c71d...",
+  "status": "PARSED",
+  "parserVersion": "1.0.0",
+  "totalYearsExperience": 6.5,
+  "highestEducationLevel": "BACHELORS",
+  "skills": [
+    { "name": "java", "confidence": 0.98, "mentionCount": 7 },
+    { "name": "spring boot", "confidence": 0.95, "mentionCount": 4 }
+  ],
+  "experience": [
+    { "company": "Acme Corp", "title": "Backend Engineer", "startDate": "2021-03-01", "endDate": null }
+  ],
+  "education": [
+    { "institution": "State University", "degree": "B.Tech", "level": "BACHELORS", "fieldOfStudy": "Computer Science", "graduationYear": 2019 }
+  ]
+}
+```
+
+## matching-service
+
+| Method | Path | Roles | Description |
+|--------|------|-------|-------------|
+| `GET` | `/matching/jobs/{jobId}/rankings` | RECRUITER, HIRING_MANAGER | Ranked applications; filters `minScore`, `stage`, `includeBelowThreshold` |
+| `GET` | `/matching/applications/{applicationId}/score` | RECRUITER, HIRING_MANAGER | Full breakdown and explanation |
+| `POST` | `/matching/jobs/{jobId}/rankings/recompute` | RECRUITER, ADMIN | Recompute all scores for the job (`202 Accepted`) |
+| `GET` | `/matching/jobs/{jobId}/scoring-weights` | RECRUITER, HIRING_MANAGER | Effective weights (job override or global default) |
+| `PUT` | `/matching/jobs/{jobId}/scoring-weights` | HIRING_MANAGER, ADMIN | Set per-job weights (must sum to 1.0) |
+| `PUT` | `/matching/scoring-weights/default` | ADMIN | Set global default weights |
+
+Rankings response:
+
+```json
+{
+  "jobId": "5a2f...",
+  "algorithmVersion": "v1.0",
+  "weights": { "requiredSkills": 0.5, "preferredSkills": 0.15, "experience": 0.2, "textRelevance": 0.15 },
+  "content": [
+    {
+      "rank": 1,
+      "applicationId": "a3e9...",
+      "candidateId": "9d41...",
+      "stage": "SCREENING",
+      "totalScore": 84.3,
+      "status": "COMPUTED",
+      "belowThreshold": false,
+      "topReasons": [
+        "Matches 4 of 5 required skills (missing: Kubernetes).",
+        "Has 6.5 years of experience; the role asks for 5."
+      ]
+    }
+  ],
+  "page": { "number": 0, "size": 20, "totalElements": 37, "totalPages": 2 }
+}
+```
+
+Rankings return IDs only. The client fetches names from `ats-service`, which keeps personal data out of the matching service.
+
+## evaluation-service
+
+| Method | Path | Roles | Description |
+|--------|------|-------|-------------|
+| `POST` | `/evaluation/jobs/{jobId}/scorecard-template` | HIRING_MANAGER, RECRUITER | Create or replace template with competencies and weights |
+| `GET` | `/evaluation/jobs/{jobId}/scorecard-template` | all | Get template |
+| `POST` | `/evaluation/interviews` | RECRUITER, HIRING_MANAGER | `{ applicationId, interviewerId, interviewType, scheduledAt }`; creates an empty draft scorecard |
+| `GET` | `/evaluation/interviews?mine=true` | INTERVIEWER | Interviews assigned to the caller |
+| `PATCH` | `/evaluation/interviews/{interviewId}` | RECRUITER, HIRING_MANAGER | Reschedule or cancel |
+| `GET` | `/evaluation/scorecards/{scorecardId}` | owner, RECRUITER, HIRING_MANAGER | Get scorecard |
+| `PUT` | `/evaluation/scorecards/{scorecardId}` | owner (INTERVIEWER) | Save draft ratings, evidence, recommendation |
+| `POST` | `/evaluation/scorecards/{scorecardId}/submit` | owner (INTERVIEWER) | Validate all competencies rated, then lock |
+| `GET` | `/evaluation/applications/{applicationId}/scorecards` | RECRUITER, HIRING_MANAGER, INTERVIEWER* | Submitted scorecards |
+| `GET` | `/evaluation/applications/{applicationId}/summary` | RECRUITER, HIRING_MANAGER | Aggregated summary |
+
+\* Blind rule: an interviewer gets `403` until their own scorecard for that application is submitted.
+
+Submit scorecard request (`PUT` body before submit):
+
+```json
+{
+  "ratings": [
+    { "competencyId": "c1...", "rating": 3, "evidence": "Designed an idempotent consumer and explained the trade-offs clearly." },
+    { "competencyId": "c2...", "rating": 4, "evidence": "Wrote clean, tested code; refactored without prompting." }
+  ],
+  "recommendation": "YES",
+  "summary": "Strong fundamentals; a little light on Kubernetes."
+}
+```
+
+Summary response:
+
+```json
+{
+  "applicationId": "a3e9...",
+  "submittedCount": 3,
+  "pendingCount": 1,
+  "weightedAverage": 3.2,
+  "competencyAverages": { "Problem solving": 3.3, "Code quality": 3.7, "System design": 2.7, "Communication": 3.0 },
+  "recommendationCounts": { "STRONG_NO": 0, "NO": 1, "YES": 1, "STRONG_YES": 1 },
+  "highDisagreement": false
+}
+```
+
+## Kafka events
+
+| Topic | Event | Key | Payload (main fields) |
+|-------|-------|-----|------------------------|
+| `ats.job` | `JobPublished`, `JobUpdated`, `JobClosed` | `jobId` | `jobId, title, description, minYearsExperience, requiredSkills[], preferredSkills[], status` |
+| `ats.candidate` | `CandidateCreated`, `CandidateDeleted` | `candidateId` | `candidateId` only (no personal data on the bus) |
+| `ats.application` | `ApplicationSubmitted` | `applicationId` | `applicationId, jobId, candidateId, resumeId, appliedAt` |
+| `ats.application` | `ApplicationStageChanged` | `applicationId` | `applicationId, jobId, fromStage, toStage, changedAt` |
+| `resume.resume` | `ResumeUploaded` | `resumeId` | `resumeId, candidateId` |
+| `resume.resume` | `ResumeParsed` | `resumeId` | `resumeId, candidateId, skills[], totalYearsExperience, highestEducationLevel, jobTitles[], anonymizedText, parserVersion` |
+| `resume.resume` | `ResumeParsingFailed` | `resumeId` | `resumeId, candidateId, reason` |
+| `matching.score` | `MatchScoreComputed` | `applicationId` | `applicationId, jobId, totalScore, algorithmVersion` |
+| `evaluation.scorecard` | `ScorecardSubmitted` | `applicationId` | `scorecardId, applicationId, interviewerId, recommendation` |
+| `evaluation.scorecard` | `EvaluationSummaryUpdated` | `applicationId` | `applicationId, weightedAverage, highDisagreement` |
+
+Failed consumer messages retry three times with backoff, then go to a `<topic>.DLT` dead-letter topic.
+
+## Error format
+
+RFC 9457 problem details:
+
+```json
+{
+  "type": "https://talentlens.dev/problems/invalid-stage-transition",
+  "title": "Invalid stage transition",
+  "status": 422,
+  "detail": "Cannot move application from APPLIED to OFFER.",
+  "instance": "/api/v1/applications/a3e9.../stage",
+  "traceId": "4bf92f3577b34da6",
+  "errors": []
+}
+```
+
+| Status | When |
+|--------|------|
+| `400` | Malformed JSON or validation failure (`errors[]` lists field messages) |
+| `401` | Missing or invalid token |
+| `403` | Authenticated but not allowed (role or data-level rule) |
+| `404` | Resource not found or not visible to the caller |
+| `409` | Duplicate (candidate email, application for same job) |
+| `412` | `If-Match` version conflict |
+| `413` | Resume file too large |
+| `415` | Unsupported resume file type |
+| `422` | Business rule violation (stage transition, weights not summing to 1.0, submitting incomplete scorecard) |

@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: matching-service
+  config:
+    import:
+      - classpath:talentlens-defaults.yml
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/matching_db
+  flyway:
+    locations: classpath:db/migration/common,classpath:db/migration/matching
+  elasticsearch:
+    uris: ${ELASTICSEARCH_URIS:http://localhost:9200}
+
+server:
+  port: ${SERVER_PORT:8083}
