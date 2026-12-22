@@ -1,10 +1,8 @@
-package com.talentlens.ats.api;
+package com.talentlens.common.error;
 
 import java.net.URI;
 import java.sql.SQLException;
 
-import com.talentlens.common.error.ProblemTypes;
-import com.talentlens.common.error.Problems;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

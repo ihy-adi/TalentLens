@@ -40,10 +40,10 @@ flowchart LR
 | Service | Responsibility | Owns data | Publishes | Consumes |
 |---------|---------------|-----------|-----------|----------|
 | `api-gateway` | Single entry point, JWT validation, routing, rate limiting, CORS | None | None | None |
-| `ats-service` | Jobs, job skills, candidates, applications, pipeline stages, notes | `ats_db` | `JobPublished`, `JobUpdated`, `JobClosed`, `CandidateCreated`, `ApplicationSubmitted`, `ApplicationStageChanged` | `ResumeParsed` (to show parse status) |
-| `resume-service` | File upload, storage, text extraction, structured profile extraction | `resume_db`, MinIO bucket | `ResumeUploaded`, `ResumeParsed`, `ResumeParsingFailed` | None |
-| `matching-service` | Anonymized candidate profiles, job requirement profiles, match scores, rankings | `matching_db`, Elasticsearch index | `MatchScoreComputed` | `JobPublished`, `JobUpdated`, `ApplicationSubmitted`, `ApplicationStageChanged`, `ResumeParsed` |
-| `evaluation-service` | Scorecard templates, interviews, scorecards, aggregated summaries | `evaluation_db` | `ScorecardSubmitted`, `EvaluationSummaryUpdated` | `ApplicationSubmitted`, `ApplicationStageChanged` (to validate interviews) |
+| `ats-service` | Jobs, job skills, candidates, applications, pipeline stages, notes | `ats_db` | `JobPublished`, `JobUpdated`, `JobClosed`, `CandidateCreated`, `CandidateDeleted`, `ApplicationSubmitted`, `ApplicationStageChanged` | `ResumeUploaded`, `ResumeParsed`, `ResumeParsingFailed` (to show parse status) |
+| `resume-service` | File upload, storage, text extraction, structured profile extraction | `resume_db`, MinIO bucket | `ResumeUploaded`, `ResumeParsed`, `ResumeParsingFailed` | `CandidateDeleted` (erasure), `JobPublished`, `JobUpdated`, `JobClosed`, `ApplicationSubmitted` (which hiring manager may see which resume) |
+| `matching-service` | Anonymized candidate profiles, job requirement profiles, match scores, rankings | `matching_db`, Elasticsearch index | `MatchScoreComputed` | `JobPublished`, `JobUpdated`, `ApplicationSubmitted`, `ApplicationStageChanged`, `ResumeParsed`, `CandidateDeleted` |
+| `evaluation-service` | Scorecard templates, interviews, scorecards, aggregated summaries | `evaluation_db` | `ScorecardSubmitted`, `EvaluationSummaryUpdated` | `ApplicationSubmitted`, `ApplicationStageChanged` (to validate interviews), `CandidateDeleted` |
 
 ## Tech stack
 
@@ -199,7 +199,8 @@ Topics are named per aggregate: `ats.job`, `ats.application`, `ats.candidate`, `
 
 - `matching-service` never receives name, email, phone, photo, date of birth, gender, address or nationality. The Elasticsearch profile contains only skills, experience, education level and resume text with contact details stripped.
 - Every match score stores its inputs, weights and `algorithm_version`, so any decision can be audited later.
-- Candidate deletion propagates through a `CandidateDeleted` event; each service removes its copy.
+- Candidate deletion propagates through a `CandidateDeleted` event; each service removes its copy. `resume-service` deletes the rows at once and the files from a retried job, so an object store outage delays the erasure but cannot lose it. Events already in Kafka remain until the topic's retention expires.
+- Anonymization is rule-based. It removes the header block, personal, education and reference sections, the candidate's name, contact lines, links and years, but unusual layouts can still let a detail through.
 - A retention job removes candidate data after a configurable period (default 24 months after the last activity).
 
 ### Errors

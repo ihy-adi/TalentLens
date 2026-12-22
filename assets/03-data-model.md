@@ -159,6 +159,7 @@ erDiagram
         char sha256 "dedupe"
         varchar status
         int parse_attempts
+        timestamptz next_attempt_at "when a waiting resume is due"
         text error_message
         uuid uploaded_by
         timestamptz uploaded_at
@@ -168,6 +169,7 @@ erDiagram
         uuid resume_id PK, FK
         text raw_text
         text anonymized_text "contact details stripped"
+        text_array anonymized_job_titles
         numeric total_years_experience
         varchar highest_education_level
         varchar parser_version
@@ -187,7 +189,6 @@ erDiagram
         varchar title
         date start_date
         date end_date "null = current"
-        text summary
     }
     RESUME_EDUCATION {
         uuid id PK
@@ -208,7 +209,15 @@ erDiagram
 | `resume_education.level` | `HIGH_SCHOOL`, `DIPLOMA`, `BACHELORS`, `MASTERS`, `DOCTORATE`, `OTHER` |
 | `resume_skill` | `UNIQUE (resume_id, skill_name)` |
 
-`raw_text` is kept so resumes can be re-parsed when `parser_version` changes.
+`POST /resumes/{id}/reparse` parses the stored file again, for example when `parser_version` changes.
+
+Supporting tables:
+
+| Table | Purpose |
+|-------|---------|
+| `job_ref`, `application_ref` | Copied from ATS events; decide which resumes a hiring manager may see |
+| `erased_candidate` | Candidate IDs that were erased, so a late upload cannot bring the data back |
+| `file_deletion` | Files still to be deleted from the object store, kept until the deletion succeeds |
 
 ---
 

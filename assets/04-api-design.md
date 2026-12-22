@@ -82,14 +82,16 @@ Hiring managers reach only the jobs assigned to them, and the applications and c
 
 | Method | Path | Roles | Description |
 |--------|------|-------|-------------|
-| `POST` | `/resumes` | RECRUITER, ADMIN | `multipart/form-data`: `file`, `candidateId`. Returns `202 Accepted` with `status: UPLOADED` |
-| `GET` | `/resumes/{resumeId}` | RECRUITER, HIRING_MANAGER | Metadata and status |
-| `GET` | `/resumes/{resumeId}/parsed` | RECRUITER, HIRING_MANAGER | Structured profile (skills, experience, education) |
-| `GET` | `/resumes/{resumeId}/download` | RECRUITER, HIRING_MANAGER, INTERVIEWER* | Returns a presigned URL valid for 5 minutes |
-| `POST` | `/resumes/{resumeId}/reparse` | ADMIN | Re-run parsing (for example after a parser upgrade) |
-| `GET` | `/candidates/{candidateId}/resumes` | RECRUITER | All resumes for a candidate |
+| `POST` | `/resumes` | RECRUITER, ADMIN | `multipart/form-data`: `file`, `candidateId`. Returns `202 Accepted` with `status: UPLOADED`, or `200` with the existing resume when the candidate already has this file. `413` over 5 MB, `415` for other file types |
+| `GET` | `/resumes/{resumeId}` | RECRUITER, HIRING_MANAGER*, ADMIN | Metadata and status |
+| `GET` | `/resumes/{resumeId}/parsed` | RECRUITER, HIRING_MANAGER*, ADMIN | Structured profile (skills, experience, education); `409` until parsed |
+| `GET` | `/resumes/{resumeId}/download` | RECRUITER, HIRING_MANAGER*, ADMIN, INTERVIEWER** | Returns a presigned URL valid for 5 minutes |
+| `POST` | `/resumes/{resumeId}/reparse` | ADMIN | Re-run parsing (for example after a parser upgrade). `202`, or `409` when it is already waiting |
+| `GET` | `/candidates/{candidateId}/resumes` | RECRUITER, ADMIN | All resumes for a candidate |
 
-\* Interviewers only for candidates they are assigned to interview.
+\* Hiring managers only for candidates who applied to their jobs; other resumes answer `404`.
+
+\*\* Not implemented yet: interviewers will get access only for candidates they are assigned to interview, which needs `evaluation-service`.
 
 Parsed resume response:
 
@@ -211,7 +213,7 @@ Summary response:
 | `evaluation.scorecard` | `ScorecardSubmitted` | `applicationId` | `scorecardId, applicationId, interviewerId, recommendation` |
 | `evaluation.scorecard` | `EvaluationSummaryUpdated` | `applicationId` | `applicationId, weightedAverage, highDisagreement` |
 
-Failed consumer messages retry three times with backoff, then go to a `<topic>.DLT` dead-letter topic.
+Failed consumer messages retry three times with backoff, then go to a `<topic>.DLT` dead-letter topic. While the database is unreachable the consumer waits and retries instead, so an outage does not dead-letter good messages.
 
 ## Error format
 

@@ -10,6 +10,21 @@ spring:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/resume_db
   flyway:
     locations: classpath:db/migration/common,classpath:db/migration/resume
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+
+talentlens:
+  storage:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    public-endpoint: ${MINIO_PUBLIC_ENDPOINT:http://localhost:9000}
+    bucket: ${MINIO_BUCKET:resumes}
+    access-key: ${MINIO_ROOT_USER}
+    secret-key: ${MINIO_ROOT_PASSWORD}
 
 server:
+  tomcat:
+    # Read somewhat oversized uploads to the end, so the client gets the 413 instead of a reset.
+    max-swallow-size: 20MB
   port: ${SERVER_PORT:8082}

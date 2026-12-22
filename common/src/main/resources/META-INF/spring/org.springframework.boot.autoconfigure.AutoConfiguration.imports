@@ -1,4 +1,5 @@
 com.talentlens.common.error.ErrorHandlingAutoConfiguration
+com.talentlens.common.kafka.KafkaConsumerAutoConfiguration
 com.talentlens.common.openapi.OpenApiAutoConfiguration
 com.talentlens.common.outbox.OutboxAutoConfiguration
 com.talentlens.common.security.ResourceServerSecurityAutoConfiguration

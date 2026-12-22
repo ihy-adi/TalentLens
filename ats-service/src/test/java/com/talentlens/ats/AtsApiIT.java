@@ -27,6 +27,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -53,6 +54,8 @@ class AtsApiIT {
     JdbcClient jdbc;
     @Autowired
     KafkaConnectionDetails kafka;
+    @Autowired
+    KafkaTemplate<String, String> kafkaTemplate;
     @Autowired
     JobRepository jobs;
     @Autowired
@@ -358,6 +361,46 @@ class AtsApiIT {
                 UUID.randomUUID() + "@example.com", "source", "OTHER", "consentGiven", true)).status()).isEqualTo(400);
         assertThat(get(RECRUITER, "/jobs?status=NONSENSE").status()).isEqualTo(400);
         assertThat(get(RECRUITER, "/jobs/not-a-uuid").status()).isEqualTo(400);
+    }
+
+    @Test
+    void candidateShowsTheStatusOfTheirNewestResume() throws Exception {
+        String candidateId = createCandidate();
+        UUID older = com.talentlens.common.ids.Uuids.v7();
+        Thread.sleep(2);
+        UUID newer = com.talentlens.common.ids.Uuids.v7();
+
+        sendResumeEvent("ResumeUploaded", newer, candidateId);
+        sendResumeEvent("ResumeParsed", newer, candidateId);
+        UUID late = sendResumeEvent("ResumeParsingFailed", older, candidateId);
+
+        long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+        while (System.nanoTime() < deadline && jdbc.sql("SELECT count(*) FROM processed_events WHERE event_id = :id")
+                .param("id", late).query(Long.class).single() == 0) {
+            Thread.sleep(100);
+        }
+        awaitResumeStatus(candidateId, "PARSED");
+        assertThat(get(RECRUITER, "/candidates/" + candidateId).body().get("latestResumeId").asString())
+                .isEqualTo(newer.toString());
+        // New applications use the latest resume by default.
+        assertThat(apply(openJob(), candidateId).body().get("resumeId").asString()).isEqualTo(newer.toString());
+    }
+
+    private void awaitResumeStatus(String candidateId, String status) throws InterruptedException {
+        String actual = null;
+        for (int i = 0; i < 100 && !status.equals(actual); i++) {
+            Thread.sleep(100);
+            actual = get(RECRUITER, "/candidates/" + candidateId).body().get("resumeStatus").asString();
+        }
+        assertThat(actual).isEqualTo(status);
+    }
+
+    private UUID sendResumeEvent(String type, UUID resumeId, String candidateId) throws Exception {
+        UUID eventId = UUID.randomUUID();
+        kafkaTemplate.send("resume.resume", resumeId.toString(), json.writeValueAsString(Map.of("eventId", eventId,
+                "eventType", type, "eventVersion", 1, "occurredAt", "2026-12-22T00:00:00Z", "aggregateId", resumeId,
+                "payload", Map.of("resumeId", resumeId, "candidateId", candidateId)))).get();
+        return eventId;
     }
 
     @Test

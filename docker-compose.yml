@@ -178,6 +178,11 @@ services:
         MODULE: resume-service
     environment:
       <<: *service-env
+      MINIO_ENDPOINT: http://minio:9000
+      # Download links are opened from the host, so they are signed for the published port.
+      MINIO_PUBLIC_ENDPOINT: http://localhost:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
     depends_on:
       <<: *service-depends
       minio-init:
