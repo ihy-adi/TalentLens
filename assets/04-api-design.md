@@ -16,8 +16,9 @@ Every request needs `Authorization: Bearer <JWT>`.
 - JSON, `camelCase` fields, ISO 8601 timestamps in UTC
 - Pagination: `?page=0&size=20&sort=appliedAt,desc` returning `{ "content": [...], "page": { "number", "size", "totalElements", "totalPages" } }`
 - `POST` returns `201 Created` with a `Location` header
-- Optimistic locking: responses include `ETag`; updates send `If-Match` and get `412` on conflict
-- Idempotent creates accept an optional `Idempotency-Key` header
+- Optimistic locking: responses include `ETag`; updates may send `If-Match` and get `412` on conflict (jobs and applications; candidate edits are last-write-wins per field)
+- Idempotent creates accept an optional `Idempotency-Key` header (not implemented yet)
+- `sort` accepts only the documented columns of each list; anything else is a `400`
 
 ## ats-service
 
@@ -31,7 +32,7 @@ Every request needs `Authorization: Bearer <JWT>`.
 | `PUT` | `/jobs/{jobId}` | RECRUITER, ADMIN | Update job (title, description, skills, years) |
 | `POST` | `/jobs/{jobId}/publish` | RECRUITER, ADMIN | `DRAFT → OPEN` |
 | `POST` | `/jobs/{jobId}/close` | RECRUITER, HIRING_MANAGER, ADMIN | `OPEN → CLOSED` |
-| `GET` | `/jobs/{jobId}/pipeline` | RECRUITER, HIRING_MANAGER | Count of applications per stage |
+| `GET` | `/jobs/{jobId}/pipeline` | RECRUITER, HIRING_MANAGER, ADMIN | Count of applications per stage |
 
 Create job request:
 
@@ -68,12 +69,14 @@ Create job request:
 | Method | Path | Roles | Description |
 |--------|------|-------|-------------|
 | `POST` | `/applications` | RECRUITER, ADMIN | `{ jobId, candidateId, resumeId }`; job must be `OPEN` |
-| `GET` | `/applications` | RECRUITER, HIRING_MANAGER | Filters `jobId`, `stage`, `candidateId` |
-| `GET` | `/applications/{applicationId}` | RECRUITER, HIRING_MANAGER | Details with current stage |
+| `GET` | `/applications` | RECRUITER, HIRING_MANAGER, ADMIN | Filters `jobId`, `stage`, `candidateId` |
+| `GET` | `/applications/{applicationId}` | RECRUITER, HIRING_MANAGER, ADMIN | Details with current stage |
 | `POST` | `/applications/{applicationId}/stage` | RECRUITER, HIRING_MANAGER, ADMIN | `{ toStage, reason }`; validated against the state machine |
-| `GET` | `/applications/{applicationId}/history` | RECRUITER, HIRING_MANAGER | Stage history |
-| `POST` | `/applications/{applicationId}/notes` | RECRUITER, HIRING_MANAGER | Add a note |
-| `GET` | `/applications/{applicationId}/notes` | RECRUITER, HIRING_MANAGER | List notes |
+| `GET` | `/applications/{applicationId}/history` | RECRUITER, HIRING_MANAGER, ADMIN | Stage history |
+| `POST` | `/applications/{applicationId}/notes` | RECRUITER, HIRING_MANAGER, ADMIN | Add a note |
+| `GET` | `/applications/{applicationId}/notes` | RECRUITER, HIRING_MANAGER, ADMIN | List notes |
+
+Hiring managers reach only the jobs assigned to them, and the applications and candidates on those jobs; anything else answers `404`.
 
 ## resume-service
 
@@ -197,10 +200,10 @@ Summary response:
 
 | Topic | Event | Key | Payload (main fields) |
 |-------|-------|-----|------------------------|
-| `ats.job` | `JobPublished`, `JobUpdated`, `JobClosed` | `jobId` | `jobId, title, description, minYearsExperience, requiredSkills[], preferredSkills[], status` |
+| `ats.job` | `JobPublished`, `JobUpdated`, `JobClosed` | `jobId` | `jobId, title, description, minYearsExperience, requiredSkills[], preferredSkills[], status, hiringManagerId, version` |
 | `ats.candidate` | `CandidateCreated`, `CandidateDeleted` | `candidateId` | `candidateId` only (no personal data on the bus) |
-| `ats.application` | `ApplicationSubmitted` | `applicationId` | `applicationId, jobId, candidateId, resumeId, appliedAt` |
-| `ats.application` | `ApplicationStageChanged` | `applicationId` | `applicationId, jobId, fromStage, toStage, changedAt` |
+| `ats.application` | `ApplicationSubmitted` | `applicationId` | `applicationId, jobId, candidateId, resumeId, appliedAt, version` |
+| `ats.application` | `ApplicationStageChanged` | `applicationId` | `applicationId, jobId, fromStage, toStage, changedAt, version` |
 | `resume.resume` | `ResumeUploaded` | `resumeId` | `resumeId, candidateId` |
 | `resume.resume` | `ResumeParsed` | `resumeId` | `resumeId, candidateId, skills[], totalYearsExperience, highestEducationLevel, jobTitles[], anonymizedText, parserVersion` |
 | `resume.resume` | `ResumeParsingFailed` | `resumeId` | `resumeId, candidateId, reason` |

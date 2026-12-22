@@ -10,6 +10,15 @@ spring:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/ats_db
   flyway:
     locations: classpath:db/migration/common,classpath:db/migration/ats
+  jpa:
+    hibernate:
+      # Flyway owns the schema; fail at startup if the entities drift from it.
+      ddl-auto: validate
+  data:
+    web:
+      pageable:
+        default-page-size: 20
+        max-page-size: 100
 
 server:
   port: ${SERVER_PORT:8081}

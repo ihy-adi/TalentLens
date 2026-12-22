@@ -26,7 +26,7 @@ erDiagram
 
     APP_USER {
         uuid id PK "Keycloak subject"
-        varchar email UK
+        varchar email
         varchar display_name
         varchar role
     }
@@ -39,7 +39,7 @@ erDiagram
         text description
         int min_years_experience
         varchar status
-        uuid hiring_manager_id FK
+        uuid hiring_manager_id "Keycloak subject, no FK"
         uuid created_by FK
         timestamptz published_at
         bigint version
@@ -105,6 +105,8 @@ erDiagram
 | `application` | `UNIQUE (job_id, candidate_id)`; a candidate applies to a job once |
 | `application.stage` | `APPLIED`, `SCREENING`, `INTERVIEW`, `OFFER`, `HIRED`, `REJECTED`, `WITHDRAWN` |
 
+`app_user` is a local copy of Keycloak users: every write refreshes the caller's row from their token. `job.hiring_manager_id` has no foreign key because a manager can be assigned before they first sign in. Job skills must exist in the skill taxonomy, since resume parsing only extracts taxonomy skills.
+
 ### Allowed stage transitions
 
 ```mermaid
@@ -127,7 +129,7 @@ stateDiagram-v2
     WITHDRAWN --> [*]
 ```
 
-Enforced in the domain (`Application.moveTo(stage, actor, reason)`), not in the controller. `REJECTED` requires a reason. Only `HIRING_MANAGER` or `ADMIN` can move to `OFFER` or `HIRED`.
+Enforced in the domain (`Application.moveTo(stage, actor, reason)`), not in the controller. `REJECTED` requires a reason. Only the job's own hiring manager or an `ADMIN` can move to `OFFER` or `HIRED`.
 
 ### Indexes
 
@@ -226,6 +228,7 @@ erDiagram
         jsonb preferred_skills
         int min_years_experience
         varchar status
+        uuid hiring_manager_id "for data-level access"
         bigint source_version
     }
     APPLICATION_REF {

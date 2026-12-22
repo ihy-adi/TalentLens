@@ -41,6 +41,17 @@ The system **recommends**. Humans **decide**.
 
 Each phase ends with something runnable and demoable.
 
+> **Numbering:** the git history counts from 1, so commit "phase 1" is Phase 0 below, "phase 2" is Phase 1 (ATS core), "phase 3" is Phase 2 (resume parsing), and so on.
+
+| Plan phase | Git phase | Status |
+|------------|-----------|--------|
+| 0: foundations | 1 | Done |
+| 1: ATS core | 2 | Done |
+| 2: resume parsing | 3 | In progress |
+| 3: matching and ranking | 4 | Not started |
+| 4: scorecards | 5 | Not started |
+| 5: hardening and polish | 6 | Not started |
+
 ### Phase 0: foundations
 
 - Maven multi-module skeleton (parent POM, `common` module, one module per service)

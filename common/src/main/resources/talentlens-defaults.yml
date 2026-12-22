@@ -10,6 +10,10 @@ spring:
   datasource:
     username: ${TALENTLENS_DB_USER:talentlens_app}
     password: ${TALENTLENS_DB_PASSWORD}
+    hikari:
+      data-source-properties:
+        # Postgres puts row values, such as a candidate's email, in constraint-violation details.
+        logServerErrorDetail: false
   jpa:
     open-in-view: false
   kafka:
