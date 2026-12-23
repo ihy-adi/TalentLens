@@ -12,7 +12,8 @@ COPY ats-service ats-service
 COPY resume-service resume-service
 COPY matching-service matching-service
 COPY evaluation-service evaluation-service
-RUN --mount=type=cache,target=/root/.m2 \
+# Locked: Compose builds all images at once, and they would use each other's half-finished downloads.
+RUN --mount=type=cache,target=/root/.m2,sharing=locked \
     test -n "$MODULE" && \
     ./mvnw -B -q -pl "$MODULE" -am package -DskipTests -DskipITs && \
     cp "$MODULE"/target/"$MODULE"-*.jar /workspace/app.jar
