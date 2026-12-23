@@ -11,16 +11,16 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Keeps access data current and erases resumes when ats-service erases a candidate. */
+/** Keeps access data current from ATS and interview events, and erases resumes when ats-service erases a candidate. */
 @Component
-public class AtsEventListener {
+public class EventListener {
 
     private final EventReader events;
     private final ProcessedEvents processedEvents;
     private final CandidateAccess access;
     private final ResumeService resumes;
 
-    public AtsEventListener(EventReader events, ProcessedEvents processedEvents, CandidateAccess access,
+    public EventListener(EventReader events, ProcessedEvents processedEvents, CandidateAccess access,
                             ResumeService resumes) {
         this.events = events;
         this.processedEvents = processedEvents;
@@ -28,7 +28,8 @@ public class AtsEventListener {
         this.resumes = resumes;
     }
 
-    @KafkaListener(topics = {Topics.ATS_JOB, Topics.ATS_APPLICATION, Topics.ATS_CANDIDATE})
+    @KafkaListener(topics = {Topics.ATS_JOB, Topics.ATS_APPLICATION, Topics.ATS_CANDIDATE,
+            Topics.EVALUATION_INTERVIEW})
     @Transactional
     public void on(String message) {
         EventEnvelope event = events.read(message);
@@ -47,6 +48,14 @@ public class AtsEventListener {
                     access.saveApplication(application.applicationId(), application.jobId(), application.candidateId());
                 }
             }
+            case "InterviewScheduled" -> {
+                Interview interview = events.payload(event, Interview.class);
+                access.lock(interview.candidateId());
+                if (!access.isErased(interview.candidateId())) {
+                    access.saveInterview(interview.interviewId(), interview.candidateId(), interview.interviewerId());
+                }
+            }
+            case "InterviewCancelled" -> access.deleteInterview(event.aggregateId());
             case "CandidateDeleted" -> resumes.erase(event.aggregateId());
             default -> {
                 // Other events do not affect resumes.
@@ -58,5 +67,8 @@ public class AtsEventListener {
     }
 
     private record ApplicationSubmitted(UUID applicationId, UUID jobId, UUID candidateId) {
+    }
+
+    private record Interview(UUID interviewId, UUID candidateId, UUID interviewerId) {
     }
 }

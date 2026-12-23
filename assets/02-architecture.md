@@ -41,9 +41,9 @@ flowchart LR
 |---------|---------------|-----------|-----------|----------|
 | `api-gateway` | Single entry point, JWT validation, routing, rate limiting, CORS | None | None | None |
 | `ats-service` | Jobs, job skills, candidates, applications, pipeline stages, notes | `ats_db` | `JobPublished`, `JobUpdated`, `JobClosed`, `CandidateCreated`, `CandidateDeleted`, `ApplicationSubmitted`, `ApplicationStageChanged` | `ResumeUploaded`, `ResumeParsed`, `ResumeParsingFailed` (to show parse status) |
-| `resume-service` | File upload, storage, text extraction, structured profile extraction | `resume_db`, MinIO bucket | `ResumeUploaded`, `ResumeParsed`, `ResumeParsingFailed` | `CandidateDeleted` (erasure), `JobPublished`, `JobUpdated`, `JobClosed`, `ApplicationSubmitted` (which hiring manager may see which resume) |
+| `resume-service` | File upload, storage, text extraction, structured profile extraction | `resume_db`, MinIO bucket | `ResumeUploaded`, `ResumeParsed`, `ResumeParsingFailed` | `CandidateDeleted` (erasure), `JobPublished`, `JobUpdated`, `JobClosed`, `ApplicationSubmitted`, `InterviewScheduled`, `InterviewCancelled` (who may see which resume) |
 | `matching-service` | Anonymized candidate profiles, job requirement profiles, match scores, rankings | `matching_db`, Elasticsearch index | `MatchScoreComputed` | `JobPublished`, `JobUpdated`, `JobClosed`, `ApplicationSubmitted`, `ApplicationStageChanged`, `ResumeParsed`, `ResumeParsingFailed`, `CandidateDeleted` |
-| `evaluation-service` | Scorecard templates, interviews, scorecards, aggregated summaries | `evaluation_db` | `ScorecardSubmitted`, `EvaluationSummaryUpdated` | `ApplicationSubmitted`, `ApplicationStageChanged` (to validate interviews), `CandidateDeleted` |
+| `evaluation-service` | Scorecard templates, interviews, scorecards, aggregated summaries | `evaluation_db` | `InterviewScheduled`, `InterviewCancelled`, `ScorecardSubmitted`, `EvaluationSummaryUpdated` | `JobPublished`, `JobUpdated`, `JobClosed`, `ApplicationSubmitted`, `ApplicationStageChanged` (to validate interviews and access), `CandidateDeleted` |
 
 ## Tech stack
 
@@ -148,14 +148,16 @@ sequenceDiagram
     actor I as Interviewer
     participant EVA as evaluation-service
     participant K as Kafka
+    participant RES as resume-service
 
-    HM->>EVA: POST /jobs/{jobId}/scorecard-templates
+    HM->>EVA: POST /jobs/{jobId}/scorecard-template
     HM->>EVA: POST /interviews (applicationId, interviewerId, type)
+    EVA-->>K: InterviewScheduled
+    K-->>RES: interviewer may read the resume
     I->>EVA: PUT /scorecards/{id} (draft ratings)
     I->>EVA: POST /scorecards/{id}/submit
-    EVA->>EVA: recompute evaluation summary
     EVA-->>K: ScorecardSubmitted, EvaluationSummaryUpdated
-    HM->>EVA: GET /applications/{id}/evaluation-summary
+    HM->>EVA: GET /applications/{id}/summary (calculated from the submitted scorecards)
 ```
 
 ### 3. Job requirements change
@@ -188,7 +190,7 @@ This guarantees no lost events and no "event published but transaction rolled ba
 }
 ```
 
-Topics are named per aggregate: `ats.job`, `ats.application`, `ats.candidate`, `resume.resume`, `matching.score`, `evaluation.scorecard`. The Kafka key is the aggregate ID so events for one aggregate stay ordered.
+Topics are named per aggregate: `ats.job`, `ats.application`, `ats.candidate`, `resume.resume`, `matching.score`, `evaluation.interview`, `evaluation.scorecard`. The Kafka key is the aggregate ID so events for one aggregate stay ordered.
 
 ### Security
 

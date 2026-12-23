@@ -216,6 +216,7 @@ Supporting tables:
 | Table | Purpose |
 |-------|---------|
 | `job_ref`, `application_ref` | Copied from ATS events; decide which resumes a hiring manager may see |
+| `interview_ref` | Copied from interview events; decides which resumes an interviewer may see |
 | `erased_candidate` | Candidate IDs that were erased, so a late upload cannot bring the data back |
 | `file_deletion` | Files still to be deleted from the object store, kept until the deletion succeeds |
 
@@ -337,19 +338,20 @@ Contains **no personal identifiers**. One document per candidate, from the newes
 
 ```mermaid
 erDiagram
-    SCORECARD_TEMPLATE ||--o{ TEMPLATE_COMPETENCY : defines
-    INTERVIEW ||--o| SCORECARD : produces
+    SCORECARD_TEMPLATE ||--|{ TEMPLATE_COMPETENCY : defines
+    SCORECARD_TEMPLATE ||--o{ SCORECARD : "used by"
+    APPLICATION_REF ||--o{ INTERVIEW : has
+    INTERVIEW ||--|| SCORECARD : produces
     SCORECARD ||--o{ SCORECARD_RATING : contains
     TEMPLATE_COMPETENCY ||--o{ SCORECARD_RATING : "rated in"
-    APPLICATION_REF ||--o{ INTERVIEW : has
-    APPLICATION_REF ||--o| EVALUATION_SUMMARY : summarized
 
     SCORECARD_TEMPLATE {
         uuid id PK
-        uuid job_id UK
+        uuid job_id
+        int version "unique per job"
         varchar name
         uuid created_by
-        bigint version
+        timestamptz created_at
     }
     TEMPLATE_COMPETENCY {
         uuid id PK
@@ -358,13 +360,15 @@ erDiagram
         text description
         text rating_guide "what 1-4 means"
         numeric weight
-        smallint display_order
+        int display_order
     }
     APPLICATION_REF {
         uuid application_id PK
         uuid job_id
         uuid candidate_id
+        uuid resume_id
         varchar stage
+        bigint source_version
     }
     INTERVIEW {
         uuid id PK
@@ -373,45 +377,39 @@ erDiagram
         varchar interview_type
         timestamptz scheduled_at
         varchar status
+        uuid created_by
+        timestamptz created_at
     }
     SCORECARD {
         uuid id PK
         uuid interview_id FK, UK
-        uuid interviewer_id
         uuid template_id FK
         varchar status
         varchar recommendation
         text summary
+        numeric score "1 to 4, set on submit"
         timestamptz submitted_at
         bigint version
     }
     SCORECARD_RATING {
-        uuid id PK
-        uuid scorecard_id FK
-        uuid competency_id FK
+        uuid scorecard_id PK, FK
+        uuid competency_id PK, FK
         smallint rating "1 to 4"
         text evidence
-    }
-    EVALUATION_SUMMARY {
-        uuid application_id PK, FK
-        int submitted_count
-        int pending_count
-        numeric weighted_average "1 to 4"
-        jsonb competency_averages
-        jsonb recommendation_counts
-        boolean high_disagreement
-        timestamptz updated_at
     }
 ```
 
 | Table | Rule |
 |-------|------|
+| `scorecard_template` | Never changed after saving. Replacing a template adds a version; a scorecard keeps the version it started with. Old versions no scorecard uses are removed |
+| `template_competency` | Weights within a template sum to 1.0; names are unique (both checked in code) |
 | `interview.interview_type` | `PHONE_SCREEN`, `TECHNICAL`, `SYSTEM_DESIGN`, `BEHAVIORAL`, `HIRING_MANAGER` |
-| `interview.status` | `SCHEDULED`, `COMPLETED`, `CANCELLED` |
-| `scorecard.status` | `DRAFT`, `SUBMITTED` (submitted scorecards are immutable) |
+| `interview.status` | `SCHEDULED`, `COMPLETED` (scorecard submitted), `CANCELLED` |
+| `scorecard.status` | `DRAFT`, `SUBMITTED` (submitted scorecards are immutable, and complete by a `CHECK`) |
 | `scorecard.recommendation` | `STRONG_NO`, `NO`, `YES`, `STRONG_YES` (no neutral option on purpose) |
-| `scorecard_rating` | `UNIQUE (scorecard_id, competency_id)`; `rating BETWEEN 1 AND 4` |
-| `template_competency` | Weights within a template sum to 1.0 |
+| `scorecard_rating` | One rating per competency, 1 to 4 |
+
+Supporting tables: `job_ref` (who manages a job) and `erased_candidate` (so late events cannot bring the data back). There is no summary table: the summary is calculated from the submitted scorecards when it is read, so it cannot be out of date.
 
 Aggregation rules are in [Matching and scorecards](05-matching-and-scorecards.md#scorecard-aggregation).
 

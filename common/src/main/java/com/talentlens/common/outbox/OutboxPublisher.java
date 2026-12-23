@@ -43,10 +43,14 @@ public class OutboxPublisher {
                     "Outbox events must be written inside the transaction that makes the business change");
         }
         UUID eventId = Uuids.v7();
+        // The column's default is the start of the transaction. The relay sends in this order, so the time must
+        // be the actual one: several events of one transaction, or of one that waited for a lock, would swap.
         jdbc.sql("""
                         INSERT INTO outbox_events
-                            (id, aggregate_type, aggregate_id, event_type, event_version, payload, trace_id)
-                        VALUES (:id, :topic, :aggregateId, :eventType, :eventVersion, CAST(:payload AS jsonb), :traceId)
+                            (id, aggregate_type, aggregate_id, event_type, event_version, payload, trace_id,
+                             created_at)
+                        VALUES (:id, :topic, :aggregateId, :eventType, :eventVersion, CAST(:payload AS jsonb), :traceId,
+                                clock_timestamp())
                         """)
                 .param("id", eventId)
                 .param("topic", topic)

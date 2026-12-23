@@ -162,7 +162,9 @@ public class ResumeService {
         CurrentUser user = CurrentUser.get();
         return resumes.findById(resumeId)
                 .filter(resume -> user.hasAnyRole(Roles.ADMIN, Roles.RECRUITER)
-                        || access.appliedToJobOf(user.id(), resume.candidateId()))
+                        || user.hasAnyRole(Roles.HIRING_MANAGER)
+                        && access.appliedToJobOf(user.id(), resume.candidateId())
+                        || access.interviews(user.id(), resume.candidateId()))
                 .orElseThrow(() -> ApiException.notFound("Resume", resumeId));
     }
 

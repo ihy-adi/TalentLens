@@ -83,15 +83,15 @@ Hiring managers reach only the jobs assigned to them, and the applications and c
 | Method | Path | Roles | Description |
 |--------|------|-------|-------------|
 | `POST` | `/resumes` | RECRUITER, ADMIN | `multipart/form-data`: `file`, `candidateId`. Returns `202 Accepted` with `status: UPLOADED`, or `200` with the existing resume when the candidate already has this file. `413` over 5 MB, `415` for other file types |
-| `GET` | `/resumes/{resumeId}` | RECRUITER, HIRING_MANAGER*, ADMIN | Metadata and status |
-| `GET` | `/resumes/{resumeId}/parsed` | RECRUITER, HIRING_MANAGER*, ADMIN | Structured profile (skills, experience, education); `409` until parsed |
+| `GET` | `/resumes/{resumeId}` | RECRUITER, HIRING_MANAGER*, INTERVIEWER**, ADMIN | Metadata and status |
+| `GET` | `/resumes/{resumeId}/parsed` | RECRUITER, HIRING_MANAGER*, INTERVIEWER**, ADMIN | Structured profile (skills, experience, education); `409` until parsed |
 | `GET` | `/resumes/{resumeId}/download` | RECRUITER, HIRING_MANAGER*, ADMIN, INTERVIEWER** | Returns a presigned URL valid for 5 minutes |
 | `POST` | `/resumes/{resumeId}/reparse` | ADMIN | Re-run parsing (for example after a parser upgrade). `202`, or `409` when it is already waiting |
 | `GET` | `/candidates/{candidateId}/resumes` | RECRUITER, ADMIN | All resumes for a candidate |
 
 \* Hiring managers only for candidates who applied to their jobs; other resumes answer `404`.
 
-\*\* Not implemented yet: interviewers will get access only for candidates they are assigned to interview, which needs `evaluation-service`.
+\*\* Interviewers only for candidates they are assigned to interview, until the interview is cancelled. The interview shows the `resumeId`.
 
 Parsed resume response:
 
@@ -163,18 +163,21 @@ Rankings return IDs only. The client fetches names from `ats-service`, which kee
 
 | Method | Path | Roles | Description |
 |--------|------|-------|-------------|
-| `POST` | `/evaluation/jobs/{jobId}/scorecard-template` | HIRING_MANAGER, RECRUITER | Create or replace template with competencies and weights |
-| `GET` | `/evaluation/jobs/{jobId}/scorecard-template` | all | Get template |
-| `POST` | `/evaluation/interviews` | RECRUITER, HIRING_MANAGER | `{ applicationId, interviewerId, interviewType, scheduledAt }`; creates an empty draft scorecard |
-| `GET` | `/evaluation/interviews?mine=true` | INTERVIEWER | Interviews assigned to the caller |
-| `PATCH` | `/evaluation/interviews/{interviewId}` | RECRUITER, HIRING_MANAGER | Reschedule or cancel |
-| `GET` | `/evaluation/scorecards/{scorecardId}` | owner, RECRUITER, HIRING_MANAGER | Get scorecard |
-| `PUT` | `/evaluation/scorecards/{scorecardId}` | owner (INTERVIEWER) | Save draft ratings, evidence, recommendation |
-| `POST` | `/evaluation/scorecards/{scorecardId}/submit` | owner (INTERVIEWER) | Validate all competencies rated, then lock |
-| `GET` | `/evaluation/applications/{applicationId}/scorecards` | RECRUITER, HIRING_MANAGER, INTERVIEWER* | Submitted scorecards |
-| `GET` | `/evaluation/applications/{applicationId}/summary` | RECRUITER, HIRING_MANAGER | Aggregated summary |
+| `POST` | `/evaluation/jobs/{jobId}/scorecard-template` | HIRING_MANAGER*, RECRUITER, ADMIN | Create or replace template with 1 to 10 competencies and weights; existing interviews keep their version |
+| `GET` | `/evaluation/jobs/{jobId}/scorecard-template` | all* | Get the current template |
+| `POST` | `/evaluation/interviews` | RECRUITER, HIRING_MANAGER*, ADMIN | `{ applicationId, interviewerId, interviewType, scheduledAt }`; creates an empty draft scorecard. `422` without a template or when the application is closed |
+| `GET` | `/evaluation/interviews` | all* | Interviewers get their own, hiring managers those on their jobs; filters `applicationId`, `mine`, with `page` and `size` |
+| `GET` | `/evaluation/interviews/{interviewId}` | interviewer, RECRUITER, HIRING_MANAGER*, ADMIN | One interview with its scorecard's ID and status |
+| `PATCH` | `/evaluation/interviews/{interviewId}` | RECRUITER, HIRING_MANAGER*, ADMIN | `{ scheduledAt, status: "CANCELLED" }`, both optional; `422` once feedback is submitted |
+| `GET` | `/evaluation/scorecards/{scorecardId}` | owner; others once submitted** | Get scorecard; a draft is visible only to its owner |
+| `PUT` | `/evaluation/scorecards/{scorecardId}` | owner | Save draft ratings, evidence, recommendation; accepts `If-Match` |
+| `POST` | `/evaluation/scorecards/{scorecardId}/submit` | owner | Validate all competencies rated with evidence, then lock |
+| `GET` | `/evaluation/applications/{applicationId}/scorecards` | RECRUITER, HIRING_MANAGER*, ADMIN, INTERVIEWER** | Submitted scorecards |
+| `GET` | `/evaluation/applications/{applicationId}/summary` | RECRUITER, HIRING_MANAGER*, ADMIN | Aggregated summary |
 
-\* Blind rule: an interviewer gets `403` until their own scorecard for that application is submitted.
+\* Hiring managers only for their own jobs; others answer `404`. A manager who interviews for somebody else's job counts as an interviewer there.
+
+\*\* Blind rule: an interviewer gets `403` until all of their own scorecards for that application are submitted (cancelled interviews do not count), and `404` for applications they do not interview for.
 
 Submit scorecard request (`PUT` body before submit):
 
@@ -215,6 +218,7 @@ Summary response:
 | `resume.resume` | `ResumeParsed` | `resumeId` | `resumeId, candidateId, skills[], totalYearsExperience, highestEducationLevel, jobTitles[], anonymizedText, parserVersion` |
 | `resume.resume` | `ResumeParsingFailed` | `resumeId` | `resumeId, candidateId, reason` |
 | `matching.score` | `MatchScoreComputed` | `applicationId` | `applicationId, jobId, totalScore, algorithmVersion` |
+| `evaluation.interview` | `InterviewScheduled`, `InterviewCancelled` | `interviewId` | `interviewId, applicationId, candidateId, interviewerId` |
 | `evaluation.scorecard` | `ScorecardSubmitted` | `applicationId` | `scorecardId, applicationId, interviewerId, recommendation` |
 | `evaluation.scorecard` | `EvaluationSummaryUpdated` | `applicationId` | `applicationId, weightedAverage, highDisagreement` |
 

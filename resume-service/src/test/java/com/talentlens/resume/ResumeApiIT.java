@@ -259,6 +259,28 @@ class ResumeApiIT {
     }
 
     @Test
+    void interviewersSeeResumesOfCandidatesTheyInterview() throws Exception {
+        UUID interviewerId = UUID.randomUUID();
+        UUID candidateId = UUID.randomUUID();
+        UUID interviewId = UUID.randomUUID();
+        String interviewer = TestTokens.token("INTERVIEWER", interviewerId);
+        String id = upload(RECRUITER, candidateId, "a.pdf", TestDocuments.pdf(resume("Interviewed"))).id();
+        awaitStatus(id, "PARSED");
+        assertThat(get(interviewer, "/resumes/" + id).status()).isEqualTo(404);
+
+        Map<String, Object> interview = Map.of("interviewId", interviewId, "applicationId", UUID.randomUUID(),
+                "candidateId", candidateId, "interviewerId", interviewerId);
+        awaitProcessed(send("evaluation.interview", "InterviewScheduled", interviewId, interview));
+        assertThat(get(interviewer, "/resumes/" + id).status()).isEqualTo(200);
+        assertThat(get(interviewer, "/resumes/" + id + "/parsed").status()).isEqualTo(200);
+        assertThat(get(interviewer, "/resumes/" + id + "/download").status()).isEqualTo(200);
+        assertThat(get(TestTokens.token("INTERVIEWER", UUID.randomUUID()), "/resumes/" + id).status()).isEqualTo(404);
+
+        awaitProcessed(send("evaluation.interview", "InterviewCancelled", interviewId, interview));
+        assertThat(get(interviewer, "/resumes/" + id).status()).isEqualTo(404);
+    }
+
+    @Test
     void erasingACandidateRemovesFilesRowsAndEventsForGood() throws Exception {
         UUID candidateId = UUID.randomUUID();
         byte[] file = TestDocuments.pdf(resume("Gone"));
@@ -359,9 +381,8 @@ class ResumeApiIT {
 
     @ParameterizedTest
     @CsvSource({
-            "INTERVIEWER,    GET,  /resumes/{id}",
-            "INTERVIEWER,    GET,  /resumes/{id}/parsed",
-            "INTERVIEWER,    GET,  /resumes/{id}/download",
+            "INTERVIEWER,    GET,  /candidates/{id}/resumes",
+            "INTERVIEWER,    POST, /resumes/{id}/reparse",
             "HIRING_MANAGER, GET,  /candidates/{id}/resumes",
             "HIRING_MANAGER, POST, /resumes/{id}/reparse"})
     void rolesWithoutPermissionGet403(String role, String method, String path) {

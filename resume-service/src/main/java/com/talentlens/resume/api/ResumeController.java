@@ -26,7 +26,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-@Tag(name = "Resumes", description = "Hiring managers see only resumes of candidates who applied to their jobs.")
+@Tag(name = "Resumes", description = "Hiring managers see only resumes of candidates who applied to their jobs, "
+        + "interviewers only of candidates they interview.")
 @RestController
 @RequestMapping("/api/v1")
 public class ResumeController {
@@ -52,21 +53,21 @@ public class ResumeController {
 
     @Operation(summary = "Get a resume's metadata and parsing status")
     @GetMapping("/resumes/{resumeId}")
-    @PreAuthorize("hasAnyRole('RECRUITER', 'HIRING_MANAGER', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('RECRUITER', 'HIRING_MANAGER', 'INTERVIEWER', 'ADMIN')")
     public ResumeResponse get(@PathVariable UUID resumeId) {
         return resumes.get(resumeId);
     }
 
     @Operation(summary = "Get the structured profile", description = "Answers 409 until the resume is parsed.")
     @GetMapping("/resumes/{resumeId}/parsed")
-    @PreAuthorize("hasAnyRole('RECRUITER', 'HIRING_MANAGER', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('RECRUITER', 'HIRING_MANAGER', 'INTERVIEWER', 'ADMIN')")
     public ParsedResumeResponse parsed(@PathVariable UUID resumeId) {
         return resumes.parsed(resumeId);
     }
 
     @Operation(summary = "Get a download link that works for 5 minutes")
     @GetMapping("/resumes/{resumeId}/download")
-    @PreAuthorize("hasAnyRole('RECRUITER', 'HIRING_MANAGER', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('RECRUITER', 'HIRING_MANAGER', 'INTERVIEWER', 'ADMIN')")
     public DownloadResponse download(@PathVariable UUID resumeId) {
         return resumes.download(resumeId);
     }

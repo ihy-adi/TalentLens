@@ -49,7 +49,7 @@ Each phase ends with something runnable and demoable.
 | 1: ATS core | 2 | Done |
 | 2: resume parsing | 3 | Done |
 | 3: matching and ranking | 4 | Done |
-| 4: scorecards | 5 | Not started |
+| 4: scorecards | 5 | Done |
 | 5: hardening and polish | 6 | Not started |
 
 ### Phase 0: foundations

@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import com.talentlens.common.events.DomainEvent;
 import com.talentlens.common.events.EventEnvelope;
@@ -93,6 +94,18 @@ class OutboxIT {
         Long count = jdbc.sql("SELECT count(*) FROM outbox_events WHERE aggregate_id = :id")
                 .param("id", applicationId).query(Long.class).single();
         assertThat(count).isZero();
+    }
+
+    @Test
+    void eventsOfOneTransactionKeepTheirOrder() {
+        tx.executeWithoutResult(status -> {
+            List<UUID> written = IntStream.range(0, 50).mapToObj(i -> publisher.publish(
+                    new ApplicationSubmitted(UUID.randomUUID(), "job-" + i))).toList();
+
+            assertThat(jdbc.sql("SELECT id FROM outbox_events WHERE published_at IS NULL ORDER BY created_at, id")
+                    .query(UUID.class).list()).containsExactlyElementsOf(written);
+            status.setRollbackOnly();
+        });
     }
 
     @Test

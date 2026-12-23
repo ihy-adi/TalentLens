@@ -13,6 +13,7 @@ TOPICS=(
   ats.application
   resume.resume
   matching.score
+  evaluation.interview
   evaluation.scorecard
 )
 

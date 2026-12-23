@@ -127,18 +127,18 @@ scorecard_score = Σ (competency.weight × rating)     -- range 1.0 to 4.0
 
 ### Per-application summary
 
-Recomputed whenever a scorecard is submitted:
+Calculated from the submitted scorecards when it is read. `EvaluationSummaryUpdated` is published after each submission:
 
 - `weighted_average` = mean of `scorecard_score` across submitted scorecards
 - `competency_averages` = mean rating per competency
 - `recommendation_counts` = count of each `STRONG_NO / NO / YES / STRONG_YES`
-- `high_disagreement` = `true` when the standard deviation of `scorecard_score` is ≥ 1.0, **or** the submitted scorecards include both a `STRONG_NO` and a `STRONG_YES`
+- `high_disagreement` = `true` when the population standard deviation of `scorecard_score` is ≥ 1.0, **or** the submitted scorecards include both a `STRONG_NO` and a `STRONG_YES`
 
 `high_disagreement` tells the hiring manager to hold a debrief instead of relying on the average.
 
 ### Blind feedback rule
 
-An interviewer cannot read other interviewers' scorecards for an application until they have submitted their own. Recruiters, hiring managers and admins can always read submitted scorecards. This reduces anchoring bias.
+An interviewer cannot read other interviewers' scorecards for an application until they have submitted their own; with two interviews for the application, both. Recruiters, hiring managers and admins can always read submitted scorecards. This reduces anchoring bias.
 
 ## Combined candidate view
 

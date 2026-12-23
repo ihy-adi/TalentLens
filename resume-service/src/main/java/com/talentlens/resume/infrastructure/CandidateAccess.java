@@ -5,7 +5,7 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** What this service knows about jobs, applications and erased candidates from ats-service events. */
+/** What this service knows about jobs, applications, interviews and erased candidates from events. */
 @Repository
 public class CandidateAccess {
 
@@ -47,6 +47,29 @@ public class CandidateAccess {
                 .query(Boolean.class).single();
     }
 
+    public void saveInterview(UUID interviewId, UUID candidateId, UUID interviewerId) {
+        jdbc.sql("""
+                        INSERT INTO interview_ref (interview_id, candidate_id, interviewer_id)
+                        VALUES (:interviewId, :candidateId, :interviewerId)
+                        ON CONFLICT (interview_id) DO NOTHING
+                        """)
+                .param("interviewId", interviewId).param("candidateId", candidateId)
+                .param("interviewerId", interviewerId).update();
+    }
+
+    public void deleteInterview(UUID interviewId) {
+        jdbc.sql("DELETE FROM interview_ref WHERE interview_id = :id").param("id", interviewId).update();
+    }
+
+    public boolean interviews(UUID interviewerId, UUID candidateId) {
+        return jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM interview_ref
+                                       WHERE candidate_id = :candidateId AND interviewer_id = :interviewerId)
+                        """)
+                .param("candidateId", candidateId).param("interviewerId", interviewerId)
+                .query(Boolean.class).single();
+    }
+
     /**
      * Serializes uploads and erasure of one candidate until the transaction ends, so an upload is
      * either seen by the erasure or refused because of it.
@@ -65,5 +88,6 @@ public class CandidateAccess {
         jdbc.sql("INSERT INTO erased_candidate (candidate_id) VALUES (:id) ON CONFLICT DO NOTHING")
                 .param("id", candidateId).update();
         jdbc.sql("DELETE FROM application_ref WHERE candidate_id = :id").param("id", candidateId).update();
+        jdbc.sql("DELETE FROM interview_ref WHERE candidate_id = :id").param("id", candidateId).update();
     }
 }
