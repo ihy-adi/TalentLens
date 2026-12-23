@@ -39,13 +39,17 @@ public class ScoreRepository {
         jdbc.sql("""
                         INSERT INTO match_score (application_id, job_id, candidate_id, stage, applied_at, source_version,
                                                  trace_id)
-                        VALUES (:id, :jobId, :candidateId, 'APPLIED', :appliedAt, :version, :traceId)
+                        VALUES (:id, :jobId, :candidateId,
+                                coalesce((SELECT stage FROM early_stage WHERE application_id = :id), 'APPLIED'), :appliedAt,
+                                coalesce((SELECT source_version FROM early_stage WHERE application_id = :id), :version),
+                                :traceId)
                         ON CONFLICT (application_id) DO NOTHING
                         """)
                 .param("id", applicationId).param("jobId", jobId).param("candidateId", candidateId)
                 .param("appliedAt", OffsetDateTime.ofInstant(appliedAt, ZoneOffset.UTC)).param("version", version)
                 .param("traceId", TraceIds.current())
                 .update();
+        jdbc.sql("DELETE FROM early_stage WHERE application_id = :id").param("id", applicationId).update();
     }
 
     public void changeStage(UUID applicationId, Stage stage, long version) {
@@ -55,6 +59,15 @@ public class ScoreRepository {
                         """)
                 .param("stage", stage.name()).param("version", version).param("id", applicationId)
                 .update();
+        jdbc.sql("""
+                        INSERT INTO early_stage (application_id, stage, source_version)
+                        SELECT :id, :stage, :version
+                        WHERE NOT EXISTS (SELECT 1 FROM match_score WHERE application_id = :id)
+                        ON CONFLICT (application_id) DO UPDATE
+                            SET stage = excluded.stage, source_version = excluded.source_version
+                            WHERE early_stage.source_version < excluded.source_version
+                        """)
+                .param("id", applicationId).param("stage", stage.name()).param("version", version).update();
     }
 
     public int requestByJob(UUID jobId) {

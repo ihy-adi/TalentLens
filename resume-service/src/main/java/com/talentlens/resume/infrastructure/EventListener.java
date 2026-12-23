@@ -48,14 +48,18 @@ public class EventListener {
                     access.saveApplication(application.applicationId(), application.jobId(), application.candidateId());
                 }
             }
-            case "InterviewScheduled" -> {
+            case "InterviewScheduled", "InterviewCancelled" -> {
                 Interview interview = events.payload(event, Interview.class);
                 access.lock(interview.candidateId());
-                if (!access.isErased(interview.candidateId())) {
+                if (access.isErased(interview.candidateId())) {
+                    return;
+                }
+                if (event.eventType().equals("InterviewCancelled")) {
+                    access.cancelInterview(interview.interviewId(), interview.candidateId(), interview.interviewerId());
+                } else {
                     access.saveInterview(interview.interviewId(), interview.candidateId(), interview.interviewerId());
                 }
             }
-            case "InterviewCancelled" -> access.deleteInterview(event.aggregateId());
             case "CandidateDeleted" -> resumes.erase(event.aggregateId());
             default -> {
                 // Other events do not affect resumes.

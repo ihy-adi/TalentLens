@@ -40,7 +40,7 @@ flowchart LR
 | Service | Responsibility | Owns data | Publishes | Consumes |
 |---------|---------------|-----------|-----------|----------|
 | `api-gateway` | Single entry point, JWT validation, routing, rate limiting, CORS | None | None | None |
-| `ats-service` | Jobs, job skills, candidates, applications, pipeline stages, notes | `ats_db` | `JobPublished`, `JobUpdated`, `JobClosed`, `CandidateCreated`, `CandidateDeleted`, `ApplicationSubmitted`, `ApplicationStageChanged` | `ResumeUploaded`, `ResumeParsed`, `ResumeParsingFailed` (to show parse status) |
+| `ats-service` | Jobs, job skills, candidates, applications, pipeline stages, notes | `ats_db` | `JobPublished`, `JobUpdated`, `JobClosed`, `CandidateCreated`, `CandidateDeleted`, `ApplicationSubmitted`, `ApplicationStageChanged` | `ResumeUploaded`, `ResumeParsed`, `ResumeParsingFailed` (to show parse status); uploads, `InterviewScheduled`, `InterviewCancelled` and `ScorecardSubmitted` (as activity) |
 | `resume-service` | File upload, storage, text extraction, structured profile extraction | `resume_db`, MinIO bucket | `ResumeUploaded`, `ResumeParsed`, `ResumeParsingFailed` | `CandidateDeleted` (erasure), `JobPublished`, `JobUpdated`, `JobClosed`, `ApplicationSubmitted`, `InterviewScheduled`, `InterviewCancelled` (who may see which resume) |
 | `matching-service` | Anonymized candidate profiles, job requirement profiles, match scores, rankings | `matching_db`, Elasticsearch index | `MatchScoreComputed` | `JobPublished`, `JobUpdated`, `JobClosed`, `ApplicationSubmitted`, `ApplicationStageChanged`, `ResumeParsed`, `ResumeParsingFailed`, `CandidateDeleted` |
 | `evaluation-service` | Scorecard templates, interviews, scorecards, aggregated summaries | `evaluation_db` | `InterviewScheduled`, `InterviewCancelled`, `ScorecardSubmitted`, `EvaluationSummaryUpdated` | `JobPublished`, `JobUpdated`, `JobClosed`, `ApplicationSubmitted`, `ApplicationStageChanged` (to validate interviews and access), `CandidateDeleted` |
@@ -208,7 +208,7 @@ Topics are named per aggregate: `ats.job`, `ats.application`, `ats.candidate`, `
 - An admin can erase a candidate, or create a link with which the candidate, who has no account, sees and erases their own data (valid 7 days, only a hash is stored).
 - Candidate deletion propagates through a `CandidateDeleted` event; each service removes its copy. `resume-service` deletes the rows at once and the files from a retried job, so an object store outage delays the erasure but cannot lose it. Events already in Kafka remain until the topic's retention (7 days) expires.
 - Anonymization is rule-based. It removes the header block, personal, education and reference sections, the candidate's name, contact lines, links and years, but unusual layouts can still let a detail through.
-- A retention job removes candidate data after a configurable period (`CANDIDATE_RETENTION`, default 24 months after the last activity).
+- A retention job removes candidate data after a configurable period (`CANDIDATE_RETENTION`, default 24 months after the last activity). Uploads, applications, stage changes, notes, interviews and feedback all count as activity.
 
 ### Errors
 
@@ -216,7 +216,7 @@ All services return [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem d
 
 ### Gateway
 
-- Limits requests per user, or per address without a login: 20 per second after a burst of 100 (`429` with `Retry-After`). Counted in memory, so each gateway instance counts alone.
+- Limits requests per user, or per address without a login: 20 per second after a burst of 100 (`429` with `Retry-After`). Counted in memory, so each gateway instance counts alone. Behind another proxy, all callers without a login would share one address; configure trusted forwarded headers first.
 - Answers `503` when a service is down and `504` when it takes over 30 seconds, in the usual error format.
 - `GET /applications/{id}/decision-view` combines the application, its match score and the interview summary. If matching or evaluation does not answer within 3 seconds, its part is missing and named.
 - Browsers may call the API only from the origins in `CORS_ALLOWED_ORIGINS` (none by default).

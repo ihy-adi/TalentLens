@@ -77,8 +77,10 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-      # Messages about erased candidates are gone after this time. Services remember processed events for longer.
-      KAFKA_LOG_RETENTION_HOURS: 168
+      # Every message is gone after 7 days: Kafka removes whole files, which here cover one day, 6 days after
+      # their last message. Services remember processed events for longer.
+      KAFKA_LOG_ROLL_HOURS: 24
+      KAFKA_LOG_RETENTION_HOURS: 144
       KAFKA_HEAP_OPTS: -Xms200m -Xmx200m
     ports:
       - "127.0.0.1:9092:9092"
@@ -188,6 +190,7 @@ services:
         MODULE: ats-service
     environment:
       <<: *service-env
+      CANDIDATE_RETENTION: ${CANDIDATE_RETENTION:-24m}
     depends_on: *service-depends
     ports:
       - "127.0.0.1:8081:8081"
@@ -282,6 +285,9 @@ services:
       RESUME_SERVICE_URL: http://resume-service:8082
       MATCHING_SERVICE_URL: http://matching-service:8083
       EVALUATION_SERVICE_URL: http://evaluation-service:8084
+      RATE_LIMIT_PER_SECOND: ${RATE_LIMIT_PER_SECOND:-20}
+      RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-100}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
     depends_on:
       keycloak:
         condition: service_healthy

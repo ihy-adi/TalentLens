@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
 
@@ -337,6 +338,36 @@ class AtsApiIT {
         assertThat(post(null, "/candidates", candidateBody("nobody@example.com")).status()).isEqualTo(401);
     }
 
+    @Test
+    void workInOtherServicesCountsAsActivity() throws Exception {
+        String uploaded = createCandidate();
+        String interviewed = createCandidate();
+        String rated = createCandidate();
+        String application = apply(openJob(), rated).body().get("id").asString();
+        jdbc.sql("UPDATE candidate SET last_activity_at = now() - interval '25 months' WHERE id IN (:ids)")
+                .param("ids", Stream.of(uploaded, interviewed, rated).map(UUID::fromString).toList())
+                .update();
+
+        sendResumeEvent("ResumeUploaded", UUID.randomUUID(), uploaded);
+        send("evaluation.interview", "InterviewScheduled", UUID.randomUUID(), Map.of("candidateId", interviewed));
+        send("evaluation.scorecard", "ScorecardSubmitted", UUID.fromString(application), Map.of("x", 1));
+
+        long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+        while (retention(uploaded, interviewed, rated) > 0 && System.nanoTime() < deadline) {
+            Thread.sleep(100);
+        }
+        assertThat(retention(uploaded, interviewed, rated)).isZero();
+    }
+
+    /** How many of them would be erased. */
+    private long retention(String... candidateIds) {
+        return jdbc.sql("""
+                        SELECT count(*) FROM candidate WHERE id IN (:ids) AND last_activity_at < now() - interval '24 months'
+                        """)
+                .param("ids", Stream.of(candidateIds).map(UUID::fromString).toList())
+                .query(Long.class).single();
+    }
+
     private Map<String, Object> token(String candidateId) {
         Response link = post(ADMIN, "/candidates/" + candidateId + "/privacy-link", null);
         assertThat(link.status()).isEqualTo(201);
@@ -451,10 +482,14 @@ class AtsApiIT {
     }
 
     private UUID sendResumeEvent(String type, UUID resumeId, String candidateId) throws Exception {
+        return send("resume.resume", type, resumeId, Map.of("resumeId", resumeId, "candidateId", candidateId));
+    }
+
+    private UUID send(String topic, String type, UUID aggregateId, Map<String, ?> payload) throws Exception {
         UUID eventId = UUID.randomUUID();
-        kafkaTemplate.send("resume.resume", resumeId.toString(), json.writeValueAsString(Map.of("eventId", eventId,
-                "eventType", type, "eventVersion", 1, "occurredAt", "2026-12-22T00:00:00Z", "aggregateId", resumeId,
-                "payload", Map.of("resumeId", resumeId, "candidateId", candidateId)))).get();
+        kafkaTemplate.send(topic, aggregateId.toString(), json.writeValueAsString(Map.of("eventId", eventId,
+                "eventType", type, "eventVersion", 1, "occurredAt", "2026-12-22T00:00:00Z", "aggregateId", aggregateId,
+                "payload", payload))).get();
         return eventId;
     }
 

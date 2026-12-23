@@ -325,6 +325,18 @@ class MatchingApiIT {
     }
 
     @Test
+    void aStageChangeArrivingBeforeItsApplicationIsKept() throws Exception {
+        UUID job = publishJob(UUID.randomUUID());
+        UUID application = UUID.randomUUID();
+        awaitProcessed(send("ats.application", "ApplicationStageChanged", application, Map.of("applicationId",
+                application, "jobId", job, "toStage", "REJECTED", "version", 1)));
+        awaitProcessed(applyEvent(application, job, candidateWithResume(List.of("java"), 5, TEXT)));
+
+        assertThat(call(RECRUITER, "GET", "/jobs/" + job + "/rankings", null).body().get("content")).isEmpty();
+        assertThat(ranks(job, "?stage=REJECTED")).containsOnlyKeys(application.toString());
+    }
+
+    @Test
     void scoreEventsContinueTheTraceOfTheApplication() throws Exception {
         UUID job = publishJob(UUID.randomUUID());
         UUID candidate = candidateWithResume(List.of("java"), 5, TEXT);

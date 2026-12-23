@@ -70,7 +70,7 @@ Services never call each other. Each one keeps its own data and tells the others
 
 Java 21 and Docker. `./mvnw test` runs the unit tests; `./mvnw verify` also runs the integration tests against real databases in containers. Every push is tested on GitHub, including the demo.
 
-Useful settings, as environment variables: `CANDIDATE_RETENTION`, `RATE_LIMIT_PER_SECOND` and `RATE_LIMIT_BURST` (per user, 20 and 100 by default) and `CORS_ALLOWED_ORIGINS` (web pages that may call the API).
+Optional settings go into `.env`: `CANDIDATE_RETENTION`, `RATE_LIMIT_PER_SECOND` and `RATE_LIMIT_BURST` (per user, 20 and 100 by default) and `CORS_ALLOWED_ORIGINS` (web pages that may call the API). Restart with `./start.sh`.
 
 When a message cannot be handled, it moves to a dead-letter topic and the service logs an error. After fixing the cause, put such messages back:
 

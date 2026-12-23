@@ -32,12 +32,15 @@ public class ApplicationRefs {
     public void saveApplication(UUID applicationId, UUID jobId, UUID candidateId, UUID resumeId, long version) {
         jdbc.sql("""
                         INSERT INTO application_ref (application_id, job_id, candidate_id, resume_id, stage, source_version)
-                        VALUES (:id, :jobId, :candidateId, :resumeId, 'APPLIED', :version)
+                        VALUES (:id, :jobId, :candidateId, :resumeId,
+                                coalesce((SELECT stage FROM early_stage WHERE application_id = :id), 'APPLIED'),
+                                coalesce((SELECT source_version FROM early_stage WHERE application_id = :id), :version))
                         ON CONFLICT (application_id) DO NOTHING
                         """)
                 .param("id", applicationId).param("jobId", jobId).param("candidateId", candidateId)
                 .param("resumeId", resumeId).param("version", version)
                 .update();
+        jdbc.sql("DELETE FROM early_stage WHERE application_id = :id").param("id", applicationId).update();
     }
 
     public void changeStage(UUID applicationId, String stage, long version) {
@@ -46,6 +49,15 @@ public class ApplicationRefs {
                         WHERE application_id = :id AND source_version < :version
                         """)
                 .param("stage", stage).param("version", version).param("id", applicationId).update();
+        jdbc.sql("""
+                        INSERT INTO early_stage (application_id, stage, source_version)
+                        SELECT :id, :stage, :version
+                        WHERE NOT EXISTS (SELECT 1 FROM application_ref WHERE application_id = :id)
+                        ON CONFLICT (application_id) DO UPDATE
+                            SET stage = excluded.stage, source_version = excluded.source_version
+                            WHERE early_stage.source_version < excluded.source_version
+                        """)
+                .param("id", applicationId).param("stage", stage).param("version", version).update();
     }
 
     public boolean jobExists(UUID jobId) {

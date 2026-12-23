@@ -299,6 +299,14 @@ class ResumeApiIT {
 
         awaitProcessed(send("evaluation.interview", "InterviewCancelled", interviewId, interview));
         assertThat(get(interviewer, "/resumes/" + id).status()).isEqualTo(404);
+
+        // A scheduling event replayed after the cancellation gives no access.
+        UUID other = UUID.randomUUID();
+        Map<String, Object> late = Map.of("interviewId", other, "applicationId", UUID.randomUUID(),
+                "candidateId", candidateId, "interviewerId", interviewerId);
+        awaitProcessed(send("evaluation.interview", "InterviewCancelled", other, late));
+        awaitProcessed(send("evaluation.interview", "InterviewScheduled", other, late));
+        assertThat(get(interviewer, "/resumes/" + id).status()).isEqualTo(404);
     }
 
     @Test

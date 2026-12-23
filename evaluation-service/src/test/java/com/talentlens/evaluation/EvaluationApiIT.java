@@ -307,6 +307,23 @@ class EvaluationApiIT {
         assertThat(call(manager, "GET", "/applications/" + application + "/summary", null).status()).isEqualTo(200);
     }
 
+    /** Happens when the application's event failed first and was replayed after the stage change. */
+    @Test
+    void aStageChangeArrivingBeforeItsApplicationIsKept() throws Exception {
+        UUID application = UUID.randomUUID();
+        awaitProcessed(sendJob(managerId, 1));
+        for (int[] change : new int[][] {{3, 1}, {2, 0}}) {
+            awaitProcessed(send("ats.application", "ApplicationStageChanged", application, Map.of("applicationId",
+                    application, "jobId", job, "toStage", change[1] == 1 ? "REJECTED" : "SCREENING", "version", change[0])));
+        }
+        awaitProcessed(applyEvent(application));
+
+        assertThat(call(manager, "POST", "/interviews", request(application, UUID.randomUUID())).problem())
+                .isEqualTo("application-not-active");
+        assertThat(jdbc.sql("SELECT count(*) FROM early_stage WHERE application_id = :id").param("id", application)
+                .query(Long.class).single()).isZero();
+    }
+
     @Test
     void erasingACandidateRemovesEverythingForGood() throws Exception {
         UUID application = applicationWithTemplate();

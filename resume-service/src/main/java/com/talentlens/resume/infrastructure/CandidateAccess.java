@@ -57,14 +57,22 @@ public class CandidateAccess {
                 .param("interviewerId", interviewerId).update();
     }
 
-    public void deleteInterview(UUID interviewId) {
-        jdbc.sql("DELETE FROM interview_ref WHERE interview_id = :id").param("id", interviewId).update();
+    /** Also remembers interviews not known yet, so that their scheduling event cannot give access later. */
+    public void cancelInterview(UUID interviewId, UUID candidateId, UUID interviewerId) {
+        jdbc.sql("""
+                        INSERT INTO interview_ref (interview_id, candidate_id, interviewer_id, cancelled)
+                        VALUES (:interviewId, :candidateId, :interviewerId, true)
+                        ON CONFLICT (interview_id) DO UPDATE SET cancelled = true
+                        """)
+                .param("interviewId", interviewId).param("candidateId", candidateId)
+                .param("interviewerId", interviewerId).update();
     }
 
     public boolean interviews(UUID interviewerId, UUID candidateId) {
         return jdbc.sql("""
                         SELECT EXISTS (SELECT 1 FROM interview_ref
-                                       WHERE candidate_id = :candidateId AND interviewer_id = :interviewerId)
+                                       WHERE candidate_id = :candidateId AND interviewer_id = :interviewerId
+                                         AND NOT cancelled)
                         """)
                 .param("candidateId", candidateId).param("interviewerId", interviewerId)
                 .query(Boolean.class).single();
