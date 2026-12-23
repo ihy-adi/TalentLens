@@ -89,6 +89,8 @@ services:
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
+      # matching-service creates this index itself; a stray write must not create it with guessed types.
+      action.auto_create_index: "-candidate_profiles*,+*"
       ES_JAVA_OPTS: -Xms512m -Xmx512m
     ports:
       - "127.0.0.1:9200:9200"

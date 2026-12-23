@@ -42,7 +42,7 @@ flowchart LR
 | `api-gateway` | Single entry point, JWT validation, routing, rate limiting, CORS | None | None | None |
 | `ats-service` | Jobs, job skills, candidates, applications, pipeline stages, notes | `ats_db` | `JobPublished`, `JobUpdated`, `JobClosed`, `CandidateCreated`, `CandidateDeleted`, `ApplicationSubmitted`, `ApplicationStageChanged` | `ResumeUploaded`, `ResumeParsed`, `ResumeParsingFailed` (to show parse status) |
 | `resume-service` | File upload, storage, text extraction, structured profile extraction | `resume_db`, MinIO bucket | `ResumeUploaded`, `ResumeParsed`, `ResumeParsingFailed` | `CandidateDeleted` (erasure), `JobPublished`, `JobUpdated`, `JobClosed`, `ApplicationSubmitted` (which hiring manager may see which resume) |
-| `matching-service` | Anonymized candidate profiles, job requirement profiles, match scores, rankings | `matching_db`, Elasticsearch index | `MatchScoreComputed` | `JobPublished`, `JobUpdated`, `ApplicationSubmitted`, `ApplicationStageChanged`, `ResumeParsed`, `CandidateDeleted` |
+| `matching-service` | Anonymized candidate profiles, job requirement profiles, match scores, rankings | `matching_db`, Elasticsearch index | `MatchScoreComputed` | `JobPublished`, `JobUpdated`, `JobClosed`, `ApplicationSubmitted`, `ApplicationStageChanged`, `ResumeParsed`, `ResumeParsingFailed`, `CandidateDeleted` |
 | `evaluation-service` | Scorecard templates, interviews, scorecards, aggregated summaries | `evaluation_db` | `ScorecardSubmitted`, `EvaluationSummaryUpdated` | `ApplicationSubmitted`, `ApplicationStageChanged` (to validate interviews), `CandidateDeleted` |
 
 ## Tech stack
@@ -56,7 +56,7 @@ flowchart LR
 | Migrations | Flyway | Versioned, reviewable schema changes |
 | Mapping | MapStruct | Compile-time DTO ↔ entity mapping |
 | Messaging | Apache Kafka (KRaft) + Spring Kafka | Durable event log, replay to rebuild read models |
-| Search | Elasticsearch 8.x + Elasticsearch Java client | Full-text relevance and fast filtered ranking |
+| Search | Elasticsearch 9.x + Elasticsearch Java client | Full-text relevance and fast filtered ranking |
 | File storage | MinIO (S3-compatible) + AWS SDK v2 | Same code works against real S3 later |
 | Resume parsing | Apache Tika (text), custom rules + skill taxonomy, optional Apache OpenNLP | No external API dependency; deterministic and testable |
 | Auth | Keycloak (OIDC) + Spring Security OAuth2 resource server | Real-world auth without writing an identity server |
@@ -77,7 +77,7 @@ backend-proj/
 ├── docker-compose.yml
 ├── infra/
 │   ├── keycloak/realm-export.json
-│   ├── postgres/init.sql       # creates ats_db, resume_db, matching_db, evaluation_db
+│   ├── postgres/init.sh       # creates ats_db, resume_db, matching_db, evaluation_db
 │   └── seed/                   # sample jobs, candidates, resumes
 ├── common/                     # shared library (not a service)
 │   ├── error/                  # ProblemDetail helpers, exception handlers
@@ -128,7 +128,7 @@ sequenceDiagram
     R->>ATS: POST /applications (jobId, candidateId, resumeId)
     ATS-->>K: ApplicationSubmitted
     K-->>MAT: ApplicationSubmitted
-    MAT->>ES: relevance query (job vs profile)
+    MAT->>ES: count key terms (job vs profile)
     MAT->>MAT: compute weighted score + explanation
     MAT-->>K: MatchScoreComputed
 
@@ -137,6 +137,8 @@ sequenceDiagram
 ```
 
 If `ApplicationSubmitted` arrives before `ResumeParsed`, the matching service stores the score as `PENDING_RESUME` and computes it when the resume event arrives. Event order does not matter.
+
+`matching_db` is the source of truth. The Elasticsearch index is derived from it and is rebuilt automatically when it is missing or newer than the database.
 
 ### 2. Interview feedback
 

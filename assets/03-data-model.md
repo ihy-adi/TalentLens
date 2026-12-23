@@ -227,7 +227,7 @@ Supporting tables:
 erDiagram
     JOB_PROFILE ||--o{ MATCH_SCORE : "scored against"
     JOB_PROFILE ||--o| SCORING_WEIGHTS : overrides
-    APPLICATION_REF ||--o| MATCH_SCORE : has
+    CANDIDATE_PROFILE ||--o{ MATCH_SCORE : "scored with"
 
     JOB_PROFILE {
         uuid job_id PK
@@ -240,28 +240,38 @@ erDiagram
         uuid hiring_manager_id "for data-level access"
         bigint source_version
     }
-    APPLICATION_REF {
+    CANDIDATE_PROFILE {
+        uuid candidate_id PK
+        uuid resume_id "newest readable resume"
+        boolean readable
+        text_array skills
+        numeric total_years_experience
+        varchar highest_education_level "not scored"
+        text_array job_titles
+        text anonymized_text
+        varchar parser_version
+    }
+    MATCH_SCORE {
         uuid application_id PK
         uuid job_id
         uuid candidate_id
-        uuid resume_id
         varchar stage
-    }
-    MATCH_SCORE {
-        uuid id PK
-        uuid application_id FK, UK
-        uuid job_id
-        uuid candidate_id
+        timestamptz applied_at
+        bigint source_version
         varchar status
         numeric total_score "0 to 100"
+        boolean below_threshold
         jsonb components
-        jsonb explanation
+        text_array explanation
+        uuid resume_id "input of the score"
+        bigint job_version "input of the score"
         varchar algorithm_version
         timestamptz computed_at
+        timestamptz due_at "queue; null = up to date"
+        bigint revision "outdated results are not saved"
     }
     SCORING_WEIGHTS {
-        uuid id PK
-        uuid job_id "null = global default"
+        uuid job_id UK "null = global default"
         numeric required_skills_weight
         numeric preferred_skills_weight
         numeric experience_weight
@@ -274,7 +284,9 @@ erDiagram
 |-------|------|
 | `match_score.status` | `PENDING_RESUME`, `COMPUTED`, `STALE`, `FAILED` |
 | `scoring_weights` | Weights must sum to 1.0 (checked in the domain and with a `CHECK` constraint); `UNIQUE (job_id)` |
-| `match_score` | Index on `(job_id, total_score DESC)` for the ranking query |
+| `match_score` | One row per application, created when the candidate applies; index on `(job_id, total_score DESC)` for the ranking query |
+| `index_task` | Candidates whose Elasticsearch document still has to be written or removed |
+| `erased_candidate` | Erased candidate IDs, so late events cannot bring the data back |
 
 Example `components` and `explanation`:
 
@@ -284,20 +296,20 @@ Example `components` and `explanation`:
     "requiredSkills":  { "score": 0.80, "weight": 0.50, "matched": ["java", "spring boot", "postgresql", "kafka"], "missing": ["kubernetes"] },
     "preferredSkills": { "score": 0.50, "weight": 0.15, "matched": ["docker"], "missing": ["aws"] },
     "experience":      { "score": 1.00, "weight": 0.20, "candidateYears": 6.5, "requiredYears": 5 },
-    "textRelevance":   { "score": 0.72, "weight": 0.15 }
+    "textRelevance":   { "score": 0.72, "weight": 0.15, "matchedTerms": 9, "totalTerms": 25 }
   },
   "explanation": [
-    "Matches 4 of 5 required skills (missing: Kubernetes).",
-    "Matches 1 of 2 preferred skills (missing: AWS).",
+    "Matches 4 of 5 required skills (missing: kubernetes).",
     "Has 6.5 years of experience; the role asks for 5.",
-    "Resume text is a strong fit for the job description."
+    "Matches 1 of 2 preferred skills (missing: aws).",
+    "Resume text is a strong fit for the job description (9 of 25 key terms)."
   ]
 }
 ```
 
 ### Elasticsearch index: `candidate_profiles`
 
-Contains **no personal identifiers**. One document per parsed resume.
+Contains **no personal identifiers**. One document per candidate, from the newest readable resume. The name is an alias of `candidate_profiles_v1`.
 
 ```json
 {
@@ -311,7 +323,7 @@ Contains **no personal identifiers**. One document per parsed resume.
       "jobTitles":              { "type": "text" },
       "anonymizedText":         { "type": "text", "analyzer": "english" },
       "parserVersion":          { "type": "keyword" },
-      "indexedAt":              { "type": "date" }
+      "revision":               { "type": "long" }
     }
   }
 }

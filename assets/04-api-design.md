@@ -119,12 +119,17 @@ Parsed resume response:
 
 | Method | Path | Roles | Description |
 |--------|------|-------|-------------|
-| `GET` | `/matching/jobs/{jobId}/rankings` | RECRUITER, HIRING_MANAGER | Ranked applications; filters `minScore`, `stage`, `includeBelowThreshold` |
-| `GET` | `/matching/applications/{applicationId}/score` | RECRUITER, HIRING_MANAGER | Full breakdown and explanation |
+| `GET` | `/matching/jobs/{jobId}/rankings` | RECRUITER, HIRING_MANAGER*, ADMIN | Ranked applications; filters `minScore`, `stage`, `includeBelowThreshold` (default `true`), with `page` and `size` (up to 100) |
+| `GET` | `/matching/applications/{applicationId}/score` | RECRUITER, HIRING_MANAGER*, ADMIN | Full breakdown and explanation |
 | `POST` | `/matching/jobs/{jobId}/rankings/recompute` | RECRUITER, ADMIN | Recompute all scores for the job (`202 Accepted`) |
-| `GET` | `/matching/jobs/{jobId}/scoring-weights` | RECRUITER, HIRING_MANAGER | Effective weights (job override or global default) |
-| `PUT` | `/matching/jobs/{jobId}/scoring-weights` | HIRING_MANAGER, ADMIN | Set per-job weights (must sum to 1.0) |
+| `GET` | `/matching/jobs/{jobId}/scoring-weights` | RECRUITER, HIRING_MANAGER*, ADMIN | Effective weights (job override or global default) |
+| `PUT` | `/matching/jobs/{jobId}/scoring-weights` | HIRING_MANAGER*, ADMIN | Set per-job weights; `422` unless they add up to 1 |
+| `DELETE` | `/matching/jobs/{jobId}/scoring-weights` | HIRING_MANAGER*, ADMIN | Return the job to the default weights |
 | `PUT` | `/matching/scoring-weights/default` | ADMIN | Set global default weights |
+
+\* Hiring managers only for their own jobs; others answer `404`.
+
+Rejected and withdrawn applications appear only when requested with `stage`, without a rank. Equal scores share a rank, filters do not change ranks, and applications without a score come last with `rank: null`.
 
 Rankings response:
 
@@ -143,7 +148,7 @@ Rankings response:
       "status": "COMPUTED",
       "belowThreshold": false,
       "topReasons": [
-        "Matches 4 of 5 required skills (missing: Kubernetes).",
+        "Matches 4 of 5 required skills (missing: kubernetes).",
         "Has 6.5 years of experience; the role asks for 5."
       ]
     }

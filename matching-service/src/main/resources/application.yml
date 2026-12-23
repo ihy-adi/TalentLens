@@ -12,6 +12,8 @@ spring:
     locations: classpath:db/migration/common,classpath:db/migration/matching
   elasticsearch:
     uris: ${ELASTICSEARCH_URIS:http://localhost:9200}
+    connection-timeout: 2s
+    socket-timeout: 10s
 
 server:
   port: ${SERVER_PORT:8083}

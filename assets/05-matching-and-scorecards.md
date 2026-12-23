@@ -25,7 +25,7 @@ Default weights (configurable globally and per job, must sum to 1.0):
 | `S_required` | 0.50 | How many required skills the candidate has, weighted by importance |
 | `S_preferred` | 0.15 | Same, for preferred skills |
 | `S_experience` | 0.20 | How the candidate's years compare to the minimum |
-| `S_text` | 0.15 | Elasticsearch relevance of resume text to the job description |
+| `S_text` | 0.15 | Share of the job description's key terms that the resume text covers |
 
 ### Components
 
@@ -35,7 +35,7 @@ Default weights (configurable globally and per job, must sum to 1.0):
 S_skills = Σ importance(matched skills) / Σ importance(all skills in the list)
 ```
 
-If the job lists no preferred skills, `S_preferred = 1.0` and its weight is redistributed proportionally to the other components.
+A component the job says nothing about (no required skills, no preferred skills, or a description without key terms) has no score, and its weight is redistributed proportionally to the others. If all the weight was on such components, experience gets it.
 
 **Experience fit:**
 
@@ -45,13 +45,19 @@ elif candidateYears >= required:  S_experience = 1.0
 else:                             S_experience = candidateYears / requiredYears
 ```
 
-No bonus for exceeding the minimum. More years is not automatically better, and over-rewarding it disadvantages early-career candidates.
+No bonus for exceeding the minimum. More years is not automatically better, and over-rewarding it disadvantages early-career candidates. When the resume contains no dated work experience the explanation says so, because the parser may have missed it.
 
 **Text relevance:**
 
-1. Run an Elasticsearch `more_like_this` / `match` query of the job description against `anonymizedText`, filtered to candidates who applied to this job.
-2. Normalize BM25 scores to 0–1 using min-max across that job's applicant pool.
-3. With fewer than 3 applicants, use a fixed normalization constant so a single applicant does not automatically get 1.0.
+```text
+S_text = min(1, matchedTerms / (0.5 × totalTerms))
+```
+
+1. Elasticsearch splits the job description into distinct key terms with the same English analyzer as the index: stemmed ("deploying" becomes "deploy"), without stop words, filler such as "we" and "you", and plain numbers; at most 300.
+2. A query in which every term scores exactly 1 counts how many of them the anonymized resume contains.
+3. Covering half of the terms earns full marks, because no resume repeats a whole job description.
+
+The first design normalized BM25 scores with min-max across the job's applicants. It was dropped because the worst applicant always got 0 however good the fit, every score changed when somebody else applied, and BM25 also depends on all other documents in the index. That contradicts fairness rule 6 (scores are reproducible from their stored inputs).
 
 ### Knockout flag (not a filter)
 
@@ -61,9 +67,11 @@ If a candidate is missing **more than half** of the required skills, the ranking
 
 Every score stores human-readable reasons generated from the components, for example:
 
-- "Matches 4 of 5 required skills (missing: Kubernetes)."
+- "Matches 4 of 5 required skills (missing: kubernetes)."
 - "Has 3 years of experience; the role asks for 5."
-- "Resume text is a moderate fit for the job description."
+- "Resume text is a moderate fit for the job description (6 of 20 key terms)."
+
+Reasons are ordered by weight; the ranking shows the first two.
 
 Text relevance bands: `≥ 0.7` strong, `0.4–0.7` moderate, `< 0.4` weak.
 
@@ -72,12 +80,14 @@ Text relevance bands: `≥ 0.7` strong, `0.4–0.7` moderate, `< 0.4` weak.
 | Trigger | Action |
 |---------|--------|
 | `ApplicationSubmitted` | Compute (or mark `PENDING_RESUME` if no parsed resume yet) |
-| `ResumeParsed` | Compute for all of that candidate's active applications |
+| `ResumeParsed` | Compute for all of that candidate's active applications, using the candidate's newest readable resume |
+| `ResumeParsingFailed` | Mark `FAILED` when the candidate has no readable resume, so a person looks at it |
 | `JobUpdated` (skills, years, description) | Mark that job's scores `STALE`, recompute in batches |
-| `PUT /jobs/{id}/scoring-weights` | Recompute for that job |
+| `PUT` or `DELETE /jobs/{id}/scoring-weights` | Recompute for that job |
+| `PUT /scoring-weights/default` | Recompute all jobs without weights of their own |
 | `POST /jobs/{id}/rankings/recompute` | Manual recompute |
 
-Applications in `REJECTED`, `WITHDRAWN` or `HIRED` are not recomputed.
+Applications in `REJECTED`, `WITHDRAWN` or `HIRED` are not recomputed. Events may arrive in any order. Requests wait in a Postgres queue, so nothing is lost while Elasticsearch is down; existing rankings stay readable meanwhile.
 
 ### Versioning
 
@@ -88,7 +98,7 @@ Applications in `REJECTED`, `WITHDRAWN` or `HIRED` are not recomputed.
 These are hard rules enforced in code and covered by tests:
 
 1. `matching-service` events and the Elasticsearch index never contain name, email, phone, address, photo, date of birth, gender, nationality or marital status.
-2. `resume-service` strips contact details (emails, phone numbers, URLs, the header block) to produce `anonymized_text` before publishing `ResumeParsed`.
+2. `resume-service` strips the candidate's name, contact details (emails, phone numbers, URLs, the header block), the education and references sections, and years to produce `anonymized_text` before publishing `ResumeParsed`.
 3. Education institution names are not used in scoring (they act as a proxy for socioeconomic background). Only `highestEducationLevel` is indexed, and v1 does not score it.
 4. Graduation years and employment dates are not scored directly, only total years of experience (dates are an age proxy).
 5. Rankings never auto-reject. The lowest action the system takes is a `belowThreshold` flag.
