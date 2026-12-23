@@ -4,7 +4,11 @@ import java.sql.SQLRecoverableException;
 import java.sql.SQLTransientException;
 
 import com.talentlens.common.events.Topics;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.common.TopicPartition;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -16,8 +20,10 @@ import org.springframework.dao.TransientDataAccessException;
 import org.springframework.kafka.core.KafkaOperations;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.CommonErrorHandler;
+import org.springframework.kafka.listener.ConsumerRecordRecoverer;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.kafka.listener.RecordInterceptor;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.util.backoff.ExponentialBackOff;
 import org.springframework.util.backoff.FixedBackOff;
@@ -37,6 +43,7 @@ import tools.jackson.databind.json.JsonMapper;
 @ConditionalOnBean(KafkaTemplate.class)
 public class KafkaConsumerAutoConfiguration {
 
+    private static final Logger log = LoggerFactory.getLogger(KafkaConsumerAutoConfiguration.class);
     private static final int RETRIES = 3;
     private static final long OUTAGE_PAUSE_MS = 5_000;
 
@@ -48,9 +55,17 @@ public class KafkaConsumerAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(CommonErrorHandler.class)
-    public DefaultErrorHandler kafkaErrorHandler(KafkaOperations<?, ?> kafka) {
-        DeadLetterPublishingRecoverer deadLetters = new DeadLetterPublishingRecoverer(kafka,
+    public DefaultErrorHandler kafkaErrorHandler(KafkaOperations<?, ?> kafka, ObjectProvider<MeterRegistry> metrics) {
+        DeadLetterPublishingRecoverer publisher = new DeadLetterPublishingRecoverer(kafka,
                 (record, ex) -> new TopicPartition(Topics.deadLetter(record.topic()), record.partition()));
+        ConsumerRecordRecoverer deadLetters = (record, ex) -> {
+            publisher.accept(record, ex);
+            // Somebody has to look at these: fix the cause, then run infra/kafka/replay-dead-letters.sh.
+            log.error("Moved a message to {}: partition {}, offset {}", Topics.deadLetter(record.topic()),
+                    record.partition(), record.offset(), ex);
+            metrics.ifAvailable(registry -> registry.counter("talentlens.events.dead.lettered", "topic", record.topic())
+                    .increment());
+        };
         ExponentialBackOff backOff = new ExponentialBackOff(500, 4);
         backOff.setMaxAttempts(RETRIES);
         DefaultErrorHandler handler = new DefaultErrorHandler(deadLetters, backOff);
@@ -58,6 +73,12 @@ public class KafkaConsumerAutoConfiguration {
         handler.setBackOffFunction((record, ex) ->
                 isDatabaseOutage(ex) ? new FixedBackOff(OUTAGE_PAUSE_MS, FixedBackOff.UNLIMITED_ATTEMPTS) : null);
         return handler;
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(RecordInterceptor.class)
+    public TraceIdInterceptor traceIdInterceptor() {
+        return new TraceIdInterceptor();
     }
 
     static boolean isDatabaseOutage(Throwable ex) {

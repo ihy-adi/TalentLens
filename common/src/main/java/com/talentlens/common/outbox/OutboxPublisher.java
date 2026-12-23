@@ -4,10 +4,9 @@ import java.util.UUID;
 
 import javax.sql.DataSource;
 
-import com.talentlens.common.error.Problems;
 import com.talentlens.common.events.DomainEvent;
 import com.talentlens.common.ids.Uuids;
-import org.slf4j.MDC;
+import com.talentlens.common.tracing.TraceIds;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -58,7 +57,7 @@ public class OutboxPublisher {
                 .param("eventType", eventType)
                 .param("eventVersion", eventVersion)
                 .param("payload", jsonMapper.writeValueAsString(payload))
-                .param("traceId", MDC.get(Problems.TRACE_ID_MDC_KEY))
+                .param("traceId", TraceIds.current())
                 .update();
         return eventId;
     }

@@ -42,3 +42,20 @@ jobs:
             **/target/surefire-reports/
             **/target/failsafe-reports/
           retention-days: 7
+
+  # What a new developer does: start everything with one command and follow the demo.
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Start
+        run: ./start.sh
+
+      - name: Walk through the app
+        run: docker compose run --rm demo
+
+      - name: Show logs
+        if: failure()
+        run: docker compose --profile apps logs --no-color --tail 200

@@ -15,6 +15,7 @@ import com.talentlens.common.ids.Uuids;
 import com.talentlens.common.outbox.OutboxPublisher;
 import com.talentlens.common.security.CurrentUser;
 import com.talentlens.common.security.Roles;
+import com.talentlens.common.tracing.TraceIds;
 import com.talentlens.resume.application.ResumeModels.DownloadResponse;
 import com.talentlens.resume.application.ResumeModels.ParsedResumeResponse;
 import com.talentlens.resume.application.ResumeModels.ResumeResponse;
@@ -88,7 +89,8 @@ public class ResumeService {
         UploadResult result = null;
         try {
             result = tx.execute(status -> save(new Resume(resumeId, candidateId, key, cleanFilename(filename),
-                    contentType, file.length, ResumeStatus.UPLOADED, 0, null, user.id(), null, null), sha256));
+                    contentType, file.length, ResumeStatus.UPLOADED, 0, null, user.id(), null, null,
+                    TraceIds.current()), sha256));
             return result;
         } finally {
             if (result == null || !result.created()) {

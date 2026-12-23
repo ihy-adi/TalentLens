@@ -4,7 +4,7 @@ All endpoints sit behind the gateway at `/api/v1/...`. The gateway routes by pat
 
 | Prefix | Service |
 |--------|---------|
-| `/api/v1/jobs`, `/api/v1/candidates`, `/api/v1/applications` | `ats-service` |
+| `/api/v1/jobs`, `/api/v1/candidates`, `/api/v1/applications`, `/api/v1/privacy` | `ats-service` |
 | `/api/v1/resumes` | `resume-service` |
 | `/api/v1/matching/...` | `matching-service` |
 | `/api/v1/evaluation/...` | `evaluation-service` |
@@ -63,6 +63,9 @@ Create job request:
 | `GET` | `/candidates/{candidateId}` | RECRUITER, HIRING_MANAGER, ADMIN | Profile with applications and resume status |
 | `PATCH` | `/candidates/{candidateId}` | RECRUITER, ADMIN | Update contact fields |
 | `DELETE` | `/candidates/{candidateId}` | ADMIN | Erase candidate data everywhere (emits `CandidateDeleted`) |
+| `POST` | `/candidates/{candidateId}/privacy-link` | ADMIN | Create a token for the candidate, shown once and valid 7 days; replaces the previous one |
+| `POST` | `/privacy/data` | no login | `{ token }`; shows the candidate what is stored about them |
+| `POST` | `/privacy/erase` | no login | `{ token }`; erases the candidate everywhere |
 
 ### Applications
 
@@ -71,6 +74,7 @@ Create job request:
 | `POST` | `/applications` | RECRUITER, ADMIN | `{ jobId, candidateId, resumeId }`; job must be `OPEN` |
 | `GET` | `/applications` | RECRUITER, HIRING_MANAGER, ADMIN | Filters `jobId`, `stage`, `candidateId` |
 | `GET` | `/applications/{applicationId}` | RECRUITER, HIRING_MANAGER, ADMIN | Details with current stage |
+| `GET` | `/applications/{applicationId}/decision-view` | RECRUITER, HIRING_MANAGER, ADMIN | Combined by the gateway: `application`, `history`, `matchScore`, `evaluation`; `unavailable` names services that did not answer |
 | `POST` | `/applications/{applicationId}/stage` | RECRUITER, HIRING_MANAGER, ADMIN | `{ toStage, reason }`; validated against the state machine |
 | `GET` | `/applications/{applicationId}/history` | RECRUITER, HIRING_MANAGER, ADMIN | Stage history |
 | `POST` | `/applications/{applicationId}/notes` | RECRUITER, HIRING_MANAGER, ADMIN | Add a note |
@@ -251,3 +255,5 @@ RFC 9457 problem details:
 | `413` | Resume file too large |
 | `415` | Unsupported resume file type |
 | `422` | Business rule violation (stage transition, weights not summing to 1.0, submitting incomplete scorecard) |
+| `429` | Too many requests; wait as long as `Retry-After` says |
+| `503`, `504` | A service is down or too slow |

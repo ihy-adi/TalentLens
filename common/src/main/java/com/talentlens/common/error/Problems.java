@@ -3,7 +3,7 @@ package com.talentlens.common.error;
 import java.net.URI;
 import java.util.List;
 
-import org.slf4j.MDC;
+import com.talentlens.common.tracing.TraceIds;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 
@@ -12,8 +12,6 @@ import org.springframework.http.ProblemDetail;
  * plus {@code traceId} and an {@code errors} list (empty unless there are field errors).
  */
 public final class Problems {
-
-    public static final String TRACE_ID_MDC_KEY = "traceId";
 
     private Problems() {
     }
@@ -44,7 +42,7 @@ public final class Problems {
     }
 
     public static void enrich(ProblemDetail problem, List<FieldError> errors) {
-        problem.setProperty("traceId", MDC.get(TRACE_ID_MDC_KEY));
+        problem.setProperty("traceId", TraceIds.current());
         problem.setProperty("errors", errors);
     }
 

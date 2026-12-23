@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.talentlens.common.tracing.TraceIds;
 import com.talentlens.matching.domain.MatchResult;
 import com.talentlens.matching.domain.ScoreStatus;
 import com.talentlens.matching.domain.Stage;
@@ -36,12 +37,14 @@ public class ScoreRepository {
     /** New applications are due for scoring at once. */
     public void addApplication(UUID applicationId, UUID jobId, UUID candidateId, Instant appliedAt, long version) {
         jdbc.sql("""
-                        INSERT INTO match_score (application_id, job_id, candidate_id, stage, applied_at, source_version)
-                        VALUES (:id, :jobId, :candidateId, 'APPLIED', :appliedAt, :version)
+                        INSERT INTO match_score (application_id, job_id, candidate_id, stage, applied_at, source_version,
+                                                 trace_id)
+                        VALUES (:id, :jobId, :candidateId, 'APPLIED', :appliedAt, :version, :traceId)
                         ON CONFLICT (application_id) DO NOTHING
                         """)
                 .param("id", applicationId).param("jobId", jobId).param("candidateId", candidateId)
                 .param("appliedAt", OffsetDateTime.ofInstant(appliedAt, ZoneOffset.UTC)).param("version", version)
+                .param("traceId", TraceIds.current())
                 .update();
     }
 
@@ -69,11 +72,11 @@ public class ScoreRepository {
 
     private int request(String condition, UUID id) {
         return jdbc.sql("""
-                        UPDATE match_score SET due_at = now(), revision = revision + 1,
+                        UPDATE match_score SET due_at = now(), revision = revision + 1, trace_id = :traceId,
                                                status = CASE status WHEN 'COMPUTED' THEN 'STALE' ELSE status END
                         WHERE stage NOT IN (%s) AND %s
                         """.formatted(FINAL_STAGES, condition))
-                .param("id", id).update();
+                .param("id", id).param("traceId", TraceIds.current()).update();
     }
 
     /**
@@ -97,12 +100,12 @@ public class ScoreRepository {
                         )
                         UPDATE match_score s SET due_at = now() + make_interval(secs => :lease)
                         FROM picked WHERE s.application_id = picked.application_id
-                        RETURNING s.application_id, s.job_id, s.candidate_id, s.revision
+                        RETURNING s.application_id, s.job_id, s.candidate_id, s.revision, s.trace_id
                         """)
                 .param("limit", limit).param("lease", lease.toSeconds())
                 .query((rs, row) -> new Claim(rs.getObject("application_id", UUID.class),
                         rs.getObject("job_id", UUID.class), rs.getObject("candidate_id", UUID.class),
-                        rs.getLong("revision")))
+                        rs.getLong("revision"), rs.getString("trace_id")))
                 .list();
     }
 
@@ -211,7 +214,7 @@ public class ScoreRepository {
                 computedAt == null ? null : computedAt.toInstant());
     }
 
-    public record Claim(UUID applicationId, UUID jobId, UUID candidateId, long revision) {
+    public record Claim(UUID applicationId, UUID jobId, UUID candidateId, long revision, String traceId) {
     }
 
     public record Previous(BigDecimal totalScore, String algorithmVersion) {

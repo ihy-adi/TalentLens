@@ -3,13 +3,23 @@
 #   cp .env.example .env        # then set real values
 #   docker compose up -d        # infrastructure only
 #   docker compose --profile apps up -d --build   # infrastructure + all services
+#   docker compose run --rm demo                  # walk through the whole app
+#
+# ./start.sh does all of this.
 #
 # Host ports bind to 127.0.0.1 only. Security is relaxed for local development
 # (Elasticsearch without TLS/auth, Keycloak in dev mode); do not reuse this file for deployment.
 
 name: talentlens
 
+x-java-env: &java-env
+  # Memory settings here and below let everything run in the 4 GB that Docker often has on a laptop.
+  JAVA_TOOL_OPTIONS: -Xmx200m -XX:+UseSerialGC -XX:TieredStopAtLevel=1
+  # One JSON object per line, for log tools. Remove it for plain text.
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+
 x-service-env: &service-env
+  <<: *java-env
   POSTGRES_HOST: postgres
   TALENTLENS_DB_USER: ${TALENTLENS_DB_USER:?set TALENTLENS_DB_USER in .env}
   TALENTLENS_DB_PASSWORD: ${TALENTLENS_DB_PASSWORD:?set TALENTLENS_DB_PASSWORD in .env}
@@ -17,6 +27,11 @@ x-service-env: &service-env
   # Tokens carry the browser-facing issuer; keys are fetched over the internal network.
   KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/talentlens
   KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/talentlens/protocol/openid-connect/certs
+
+x-health: &health
+  interval: 5s
+  timeout: 5s
+  retries: 40
 
 x-service-depends: &service-depends
   postgres:
@@ -62,10 +77,14 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # Messages about erased candidates are gone after this time. Services remember processed events for longer.
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_HEAP_OPTS: -Xms200m -Xmx200m
     ports:
       - "127.0.0.1:9092:9092"
     volumes:
       - kafka-data:/var/lib/kafka/data
+      - ./infra/kafka/replay-dead-letters.sh:/scripts/replay-dead-letters.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null"]
       interval: 10s
@@ -91,7 +110,7 @@ services:
       xpack.security.enabled: "false"
       # matching-service creates this index itself; a stray write must not create it with guessed types.
       action.auto_create_index: "-candidate_profiles*,+*"
-      ES_JAVA_OPTS: -Xms512m -Xmx512m
+      ES_JAVA_OPTS: -Xms320m -Xmx320m
     ports:
       - "127.0.0.1:9200:9200"
     volumes:
@@ -142,6 +161,7 @@ services:
       KC_HOSTNAME: http://localhost:8180
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
+      JAVA_OPTS_KC_HEAP: -Xms64m -Xmx300m
       # Substituted into realm-export.json on import.
       TALENTLENS_DEMO_PASSWORD: ${TALENTLENS_DEMO_PASSWORD:?set TALENTLENS_DEMO_PASSWORD in .env}
     ports:
@@ -171,6 +191,13 @@ services:
     depends_on: *service-depends
     ports:
       - "127.0.0.1:8081:8081"
+    healthcheck:
+      <<: *health
+      test:
+        - CMD-SHELL
+        - >-
+          bash -c 'exec 3<>/dev/tcp/localhost/8081 &&
+          printf "GET /actuator/health/readiness HTTP/1.0\r\n\r\n" >&3 && grep -q "\"UP\"" <&3'
 
   resume-service:
     profiles: [apps]
@@ -191,6 +218,13 @@ services:
         condition: service_completed_successfully
     ports:
       - "127.0.0.1:8082:8082"
+    healthcheck:
+      <<: *health
+      test:
+        - CMD-SHELL
+        - >-
+          bash -c 'exec 3<>/dev/tcp/localhost/8082 &&
+          printf "GET /actuator/health/readiness HTTP/1.0\r\n\r\n" >&3 && grep -q "\"UP\"" <&3'
 
   matching-service:
     profiles: [apps]
@@ -207,6 +241,13 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:8083:8083"
+    healthcheck:
+      <<: *health
+      test:
+        - CMD-SHELL
+        - >-
+          bash -c 'exec 3<>/dev/tcp/localhost/8083 &&
+          printf "GET /actuator/health/readiness HTTP/1.0\r\n\r\n" >&3 && grep -q "\"UP\"" <&3'
 
   evaluation-service:
     profiles: [apps]
@@ -219,6 +260,13 @@ services:
     depends_on: *service-depends
     ports:
       - "127.0.0.1:8084:8084"
+    healthcheck:
+      <<: *health
+      test:
+        - CMD-SHELL
+        - >-
+          bash -c 'exec 3<>/dev/tcp/localhost/8084 &&
+          printf "GET /actuator/health/readiness HTTP/1.0\r\n\r\n" >&3 && grep -q "\"UP\"" <&3'
 
   api-gateway:
     profiles: [apps]
@@ -227,6 +275,7 @@ services:
       args:
         MODULE: api-gateway
     environment:
+      <<: *java-env
       KEYCLOAK_ISSUER_URI: http://localhost:8180/realms/talentlens
       KEYCLOAK_JWK_SET_URI: http://keycloak:8080/realms/talentlens/protocol/openid-connect/certs
       ATS_SERVICE_URL: http://ats-service:8081
@@ -238,6 +287,25 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:8080:8080"
+    healthcheck:
+      <<: *health
+      test:
+        - CMD-SHELL
+        - >-
+          bash -c 'exec 3<>/dev/tcp/localhost/8080 &&
+          printf "GET /actuator/health/readiness HTTP/1.0\r\n\r\n" >&3 && grep -q "\"UP\"" <&3'
+
+  # Not started by `up`: docker compose run --rm demo
+  demo:
+    profiles: [demo]
+    image: python:3.13-alpine
+    command: ["python3", "-u", "/demo/demo.py"]
+    environment:
+      TALENTLENS_DEMO_PASSWORD: ${TALENTLENS_DEMO_PASSWORD:?set TALENTLENS_DEMO_PASSWORD in .env}
+      GATEWAY: http://api-gateway:8080
+      KEYCLOAK: http://keycloak:8080
+    volumes:
+      - ./demo:/demo:ro
 
 volumes:
   postgres-data:

@@ -138,6 +138,8 @@ Enforced in the domain (`Application.moveTo(stage, actor, reason)`), not in the 
 - `stage_history (application_id, changed_at)`
 - `job (status, hiring_manager_id)`
 
+`privacy_link` holds one row per candidate with a valid privacy link: `candidate_id` (PK), `token_hash` (the token itself is not stored), `created_by`, `expires_at`.
+
 ---
 
 ## resume-service (`resume_db`)
@@ -210,6 +212,8 @@ erDiagram
 | `resume_skill` | `UNIQUE (resume_id, skill_name)` |
 
 `POST /resumes/{id}/reparse` parses the stored file again, for example when `parser_version` changes.
+
+`resume.trace_id` and `match_score.trace_id` (matching) keep the ID of the request that queued the work.
 
 Supporting tables:
 

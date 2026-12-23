@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.talentlens.common.ids.Uuids;
+import com.talentlens.common.tracing.TraceIds;
 import com.talentlens.resume.domain.Resume;
 import com.talentlens.resume.domain.ResumeStatus;
 import com.talentlens.resume.domain.parsing.EducationLevel;
@@ -28,7 +29,7 @@ public class ResumeRepository {
 
     private static final String COLUMNS = """
             id, candidate_id, storage_key, original_filename, content_type, size_bytes, status, parse_attempts,
-            error_message, uploaded_by, uploaded_at, parsed_at""";
+            error_message, uploaded_by, uploaded_at, parsed_at, trace_id""";
 
     private final JdbcClient jdbc;
 
@@ -39,14 +40,15 @@ public class ResumeRepository {
     public void insert(Resume resume, String sha256) {
         jdbc.sql("""
                         INSERT INTO resume (id, candidate_id, storage_key, original_filename, content_type,
-                                            size_bytes, sha256, status, uploaded_by)
-                        VALUES (:id, :candidateId, :key, :filename, :contentType, :size, :sha256, :status, :uploadedBy)
+                                            size_bytes, sha256, status, uploaded_by, trace_id)
+                        VALUES (:id, :candidateId, :key, :filename, :contentType, :size, :sha256, :status, :uploadedBy,
+                                :traceId)
                         """)
                 .param("id", resume.id()).param("candidateId", resume.candidateId())
                 .param("key", resume.storageKey()).param("filename", resume.originalFilename())
                 .param("contentType", resume.contentType()).param("size", resume.sizeBytes())
                 .param("sha256", sha256).param("status", resume.status().name())
-                .param("uploadedBy", resume.uploadedBy())
+                .param("uploadedBy", resume.uploadedBy()).param("traceId", resume.traceId())
                 .update();
     }
 
@@ -119,10 +121,10 @@ public class ResumeRepository {
     public boolean requeue(UUID id) {
         return jdbc.sql("""
                         UPDATE resume SET status = 'UPLOADED', parse_attempts = 0, next_attempt_at = now(),
-                                          error_message = NULL, parsed_at = NULL
+                                          error_message = NULL, parsed_at = NULL, trace_id = :traceId
                         WHERE id = :id AND status IN ('PARSED', 'FAILED')
                         """)
-                .param("id", id).update() == 1;
+                .param("id", id).param("traceId", TraceIds.current()).update() == 1;
     }
 
     /** Replaces whatever an earlier parse stored. */
@@ -220,7 +222,7 @@ public class ResumeRepository {
                 rs.getString("storage_key"), rs.getString("original_filename"), rs.getString("content_type"),
                 rs.getLong("size_bytes"), ResumeStatus.valueOf(rs.getString("status")), rs.getInt("parse_attempts"),
                 rs.getString("error_message"), rs.getObject("uploaded_by", UUID.class),
-                instant(rs, "uploaded_at"), instant(rs, "parsed_at"));
+                instant(rs, "uploaded_at"), instant(rs, "parsed_at"), rs.getString("trace_id"));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

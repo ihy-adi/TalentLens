@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import com.talentlens.common.outbox.OutboxPublisher;
+import com.talentlens.common.tracing.TraceIds;
 import com.talentlens.resume.domain.Resume;
 import com.talentlens.resume.domain.ResumeEvents.ResumeParsed;
 import com.talentlens.resume.domain.ResumeEvents.ResumeParsingFailed;
@@ -71,7 +72,7 @@ public class ParseWorker {
     /** @return {@code false} when nothing was waiting */
     public boolean parseNext() {
         Optional<Resume> next = resumes.claimNext(LEASE);
-        next.ifPresent(this::process);
+        next.ifPresent(claim -> TraceIds.run(claim.traceId(), () -> process(claim)));
         return next.isPresent();
     }
 

@@ -24,6 +24,10 @@ import java.util.stream.IntStream;
 import com.talentlens.common.events.EventEnvelope;
 import com.talentlens.common.outbox.OutboxPublisher;
 import com.talentlens.resume.application.ResumeService;
+import com.talentlens.common.tracing.TraceIds;
+import com.talentlens.resume.domain.Resume;
+import com.talentlens.resume.domain.ResumeStatus;
+import com.talentlens.resume.infrastructure.ResumeRepository;
 import com.talentlens.resume.infrastructure.ResumeStorage;
 import com.talentlens.resume.infrastructure.StorageProperties;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -77,6 +81,8 @@ class ResumeApiIT {
     StorageProperties storageProperties;
     @Autowired
     ResumeStorage storage;
+    @Autowired
+    ResumeRepository resumes;
     @Autowired
     ResumeService service;
     @Autowired
@@ -145,6 +151,21 @@ class ResumeApiIT {
         URI unsigned = URI.create(url.toString().substring(0, url.toString().indexOf('?')));
         assertThat(http.send(HttpRequest.newBuilder(unsigned).build(), HttpResponse.BodyHandlers.discarding())
                 .statusCode()).isEqualTo(403);
+    }
+
+    @Test
+    void parsingContinuesTheTraceOfTheUpload() throws Exception {
+        TraceIds.run("upload-trace", () -> resumes.insert(waitingResume(), "hash-" + UUID.randomUUID()));
+
+        await().atMost(SOON).until(() -> jdbc.sql("SELECT count(*) FROM outbox_events WHERE trace_id = 'upload-trace'")
+                .query(Long.class).single() == 1);
+    }
+
+    /** Its file does not exist, so parsing gives up and announces that. */
+    private static Resume waitingResume() {
+        UUID candidateId = UUID.randomUUID();
+        return new Resume(UUID.randomUUID(), candidateId, "missing/" + candidateId, "a.pdf", "application/pdf", 1,
+                ResumeStatus.UPLOADED, 0, null, UUID.randomUUID(), null, null, TraceIds.current());
     }
 
     @Test

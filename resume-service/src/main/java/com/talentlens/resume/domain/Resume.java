@@ -16,5 +16,6 @@ public record Resume(
         String errorMessage,
         UUID uploadedBy,
         Instant uploadedAt,
-        Instant parsedAt) {
+        Instant parsedAt,
+        String traceId) {
 }

@@ -12,12 +12,17 @@ import java.util.stream.IntStream;
 
 import com.talentlens.common.events.DomainEvent;
 import com.talentlens.common.events.EventEnvelope;
+import com.talentlens.common.kafka.TraceIdInterceptor;
+import com.talentlens.common.tracing.TraceIds;
+import io.micrometer.core.instrument.binder.MeterBinder;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.kafka.autoconfigure.KafkaConnectionDetails;
@@ -55,6 +60,11 @@ class OutboxIT {
     @Autowired
     ProcessedEvents processedEvents;
     @Autowired
+    OutboxCleanup cleanup;
+    @Autowired
+    @Qualifier("outboxAgeMetric")
+    MeterBinder outboxAgeMetric;
+    @Autowired
     TransactionTemplate tx;
     @Autowired
     JdbcClient jdbc;
@@ -81,6 +91,67 @@ class OutboxIT {
         assertThat(envelope.aggregateId()).isEqualTo(applicationId);
         assertThat(jsonMapper.treeToValue(envelope.payload(), ApplicationSubmitted.class))
                 .isEqualTo(new ApplicationSubmitted(applicationId, "job-1"));
+    }
+
+    @Test
+    void traceIdTravelsWithTheEvent() {
+        UUID jobId = UUID.randomUUID();
+        TraceIds.run("trace-1", () -> tx.execute(status -> publisher.publish("ats.job", jobId, "JobClosed", 1, "x")));
+        relay.relay();
+
+        ConsumerRecord<String, String> record = pollOne("ats.job");
+        assertThat(jsonMapper.readValue(record.value(), EventEnvelope.class).traceId()).isEqualTo("trace-1");
+        assertThat(TraceIds.current()).isNull();
+
+        var consumed = new ConsumerRecord<Object, Object>("ats.job", 0, 0, null, "x");
+        record.headers().forEach(consumed.headers()::add);
+        var interceptor = new TraceIdInterceptor();
+        interceptor.intercept(consumed, null);
+        assertThat(TraceIds.current()).isEqualTo("trace-1");
+        interceptor.afterRecord(consumed, null);
+        assertThat(TraceIds.current()).isNull();
+    }
+
+    @Test
+    void cleanupRemovesOnlyOldSentEventsAndIds() {
+        UUID unsent = insertEvent("NULL");
+        UUID recent = insertEvent("now() - interval '6 days'");
+        UUID old = insertEvent("now() - interval '8 days'");
+        UUID seen = UUID.randomUUID();
+        UUID forgotten = UUID.randomUUID();
+        jdbc.sql("INSERT INTO processed_events VALUES (:a, 'X', now() - interval '29 days'), (:b, 'X', now() - interval '31 days')")
+                .param("a", seen).param("b", forgotten).update();
+
+        cleanup.cleanUp();
+
+        assertThat(jdbc.sql("SELECT id FROM outbox_events WHERE id IN (:ids)").param("ids", List.of(unsent, recent, old))
+                .query(UUID.class).list()).containsExactlyInAnyOrder(unsent, recent);
+        assertThat(jdbc.sql("SELECT event_id FROM processed_events WHERE event_id IN (:ids)")
+                .param("ids", List.of(seen, forgotten)).query(UUID.class).list()).containsExactly(seen);
+        jdbc.sql("DELETE FROM outbox_events WHERE id = :id").param("id", unsent).update();
+    }
+
+    @Test
+    void reportsTheAgeOfTheOldestUnsentEvent() {
+        var registry = new SimpleMeterRegistry();
+        outboxAgeMetric.bindTo(registry);
+        assertThat(registry.get("talentlens.outbox.oldest.unsent").gauge().value()).isZero();
+
+        UUID waiting = insertEvent("NULL");
+        jdbc.sql("UPDATE outbox_events SET created_at = now() - interval '1 minute' WHERE id = :id")
+                .param("id", waiting).update();
+        assertThat(registry.get("talentlens.outbox.oldest.unsent").gauge().value()).isBetween(60.0, 90.0);
+        jdbc.sql("DELETE FROM outbox_events WHERE id = :id").param("id", waiting).update();
+    }
+
+    private UUID insertEvent(String publishedAt) {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("""
+                        INSERT INTO outbox_events (id, aggregate_type, aggregate_id, event_type, event_version, payload,
+                                                   published_at)
+                        VALUES (:id, 'ats.job', :id, 'X', 1, '{}', %s)
+                        """.formatted(publishedAt)).param("id", id).update();
+        return id;
     }
 
     @Test

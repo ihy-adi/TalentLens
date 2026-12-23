@@ -9,6 +9,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.talentlens.common.outbox.OutboxPublisher;
+import com.talentlens.common.tracing.TraceIds;
 import com.talentlens.matching.domain.CandidateProfile;
 import com.talentlens.matching.domain.JobProfile;
 import com.talentlens.matching.domain.MatchResult;
@@ -179,8 +180,8 @@ public class ScoringWorker {
         tx.executeWithoutResult(status -> scores.lockForSave(claim).ifPresent(previous -> {
             scores.saveResult(claim, result, resumeId, jobVersion, MatchScorer.VERSION);
             if (isNews(previous, result)) {
-                outbox.publish(new MatchScoreComputed(claim.applicationId(), claim.jobId(), result.totalScore(),
-                        MatchScorer.VERSION));
+                TraceIds.run(claim.traceId(), () -> outbox.publish(new MatchScoreComputed(claim.applicationId(),
+                        claim.jobId(), result.totalScore(), MatchScorer.VERSION)));
             }
         }));
     }

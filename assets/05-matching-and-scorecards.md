@@ -142,10 +142,4 @@ An interviewer cannot read other interviewers' scorecards for an application unt
 
 ## Combined candidate view
 
-`GET /applications/{id}/decision-view` at the gateway level (or a small aggregation endpoint in `ats-service` later) combines:
-
-- Pipeline stage and history (ATS)
-- Match score and explanation (matching)
-- Evaluation summary (evaluation)
-
-v1 keeps these as three separate calls; the combined view is a phase 5 nice-to-have.
+`GET /applications/{id}/decision-view` at the gateway combines the pipeline stage and history (ATS), the match score and explanation (matching) and the evaluation summary (evaluation). Each service checks the caller itself.

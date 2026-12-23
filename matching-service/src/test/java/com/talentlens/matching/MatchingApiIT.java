@@ -7,6 +7,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -25,6 +26,7 @@ import com.talentlens.matching.infrastructure.CandidateIndex;
 import com.talentlens.matching.infrastructure.IndexTasks;
 import com.talentlens.matching.infrastructure.ProfileRepository;
 import com.talentlens.matching.infrastructure.ScoreRepository;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -320,6 +322,23 @@ class MatchingApiIT {
 
         sendJob("JobUpdated", job, null, 50, 2);
         await().atMost(SOON).until(() -> outbox(application).size() == 2);
+    }
+
+    @Test
+    void scoreEventsContinueTheTraceOfTheApplication() throws Exception {
+        UUID job = publishJob(UUID.randomUUID());
+        UUID candidate = candidateWithResume(List.of("java"), 5, TEXT);
+        UUID application = UUID.randomUUID();
+        EventEnvelope event = new EventEnvelope(UUID.randomUUID(), "ApplicationSubmitted", 1, Instant.now(), application,
+                "apply-trace", json.valueToTree(Map.of("applicationId", application, "jobId", job, "candidateId",
+                candidate, "appliedAt", Instant.now().toString(), "version", 0)));
+        var message = new ProducerRecord<>("ats.application", application.toString(), json.writeValueAsString(event));
+        message.headers().add("traceId", "apply-trace".getBytes(StandardCharsets.UTF_8));
+        kafka.send(message).get();
+
+        awaitScore(application, "COMPUTED");
+        assertThat(jdbc.sql("SELECT trace_id FROM outbox_events WHERE aggregate_id = :id").param("id", application)
+                .query(String.class).single()).isEqualTo("apply-trace");
     }
 
     @Test

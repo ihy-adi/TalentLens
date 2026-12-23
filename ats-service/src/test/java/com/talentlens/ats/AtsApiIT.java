@@ -14,6 +14,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
 
+import com.talentlens.ats.application.RetentionJob;
 import com.talentlens.ats.infrastructure.JobRepository;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -60,6 +61,8 @@ class AtsApiIT {
     JobRepository jobs;
     @Autowired
     TransactionTemplate tx;
+    @Autowired
+    RetentionJob retention;
 
     @Test
     void recruiterTakesACandidateThroughThePipeline() {
@@ -303,6 +306,58 @@ class AtsApiIT {
                 .param("id", UUID.fromString(candidateId)).query(String.class).list())
                 .allSatisfy(payload -> assertThat(json.readTree(payload).propertyNames())
                         .containsExactly("candidateId"));
+    }
+
+    @Test
+    void candidatesSeeAndEraseTheirDataWithAPrivacyLink() {
+        String candidateId = createCandidate();
+        apply(openJob(), candidateId);
+        assertThat(post(RECRUITER, "/candidates/" + candidateId + "/privacy-link", null).status()).isEqualTo(403);
+        assertThat(post(ADMIN, "/candidates/" + UUID.randomUUID() + "/privacy-link", null).status()).isEqualTo(404);
+        Map<String, Object> replaced = token(candidateId);
+        Map<String, Object> token = token(candidateId);
+
+        assertThat(post(null, "/privacy/data", replaced).status()).isEqualTo(404);
+        JsonNode data = post(null, "/privacy/data", token).body();
+        assertThat(data.get("firstName").asString()).isNotBlank();
+        assertThat(data.get("applications")).hasSize(1);
+        assertThat(jdbc.sql("SELECT token_hash FROM privacy_link WHERE candidate_id = :id")
+                .param("id", UUID.fromString(candidateId)).query(String.class).single())
+                .isNotEqualTo(token.get("token"));
+
+        jdbc.sql("UPDATE privacy_link SET expires_at = now() WHERE candidate_id = :id")
+                .param("id", UUID.fromString(candidateId)).update();
+        assertThat(post(null, "/privacy/erase", token).status()).isEqualTo(404);
+        token = token(candidateId);
+        assertThat(post(null, "/privacy/erase", token).status()).isEqualTo(204);
+
+        assertThat(get(ADMIN, "/candidates/" + candidateId).status()).isEqualTo(404);
+        assertThat(eventTypes(candidateId)).contains("CandidateDeleted");
+        assertThat(post(null, "/privacy/erase", token).status()).isEqualTo(404);
+        assertThat(post(null, "/candidates", candidateBody("nobody@example.com")).status()).isEqualTo(401);
+    }
+
+    private Map<String, Object> token(String candidateId) {
+        Response link = post(ADMIN, "/candidates/" + candidateId + "/privacy-link", null);
+        assertThat(link.status()).isEqualTo(201);
+        return Map.of("token", link.body().get("token").asString());
+    }
+
+    @Test
+    void candidatesWithoutActivityAreErasedAfterTheRetentionPeriod() {
+        String old = createCandidate();
+        String recent = createCandidate();
+        apply(openJob(), old);
+        jdbc.sql("UPDATE candidate SET last_activity_at = now() - interval '25 months' WHERE id = :id")
+                .param("id", UUID.fromString(old)).update();
+        jdbc.sql("UPDATE candidate SET last_activity_at = now() - interval '23 months' WHERE id = :id")
+                .param("id", UUID.fromString(recent)).update();
+
+        assertThat(retention.run()).isEqualTo(1);
+
+        assertThat(get(ADMIN, "/candidates/" + old).status()).isEqualTo(404);
+        assertThat(get(ADMIN, "/candidates/" + recent).status()).isEqualTo(200);
+        assertThat(eventTypes(old)).contains("CandidateDeleted");
     }
 
     @Test

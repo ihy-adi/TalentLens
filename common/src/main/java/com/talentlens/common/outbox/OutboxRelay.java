@@ -30,6 +30,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public class OutboxRelay {
 
+    public static final String TRACE_ID_HEADER = "traceId";
+
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
 
     private final JdbcClient jdbc;
@@ -97,6 +99,9 @@ public class OutboxRelay {
                 jsonMapper.writeValueAsString(envelope));
         record.headers().add("eventId", row.id().toString().getBytes(StandardCharsets.UTF_8));
         record.headers().add("eventType", row.eventType().getBytes(StandardCharsets.UTF_8));
+        if (row.traceId() != null) {
+            record.headers().add(TRACE_ID_HEADER, row.traceId().getBytes(StandardCharsets.UTF_8));
+        }
         try {
             kafka.send(record).get(properties.sendTimeout().toMillis(), TimeUnit.MILLISECONDS);
             return true;

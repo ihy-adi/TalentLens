@@ -1,4 +1,7 @@
 spring:
+  # Carries the trace ID into reactive code.
+  reactor:
+    context-propagation: auto
   application:
     name: api-gateway
   config:
@@ -10,28 +13,45 @@ spring:
     gateway:
       server:
         webflux:
+          httpclient:
+            connect-timeout: 2000
+            response-timeout: 30s
           routes:
             # Must come before ats-service, which owns the rest of /candidates.
             - id: resume-service-candidate-resumes
-              uri: ${RESUME_SERVICE_URL:http://localhost:8082}
+              uri: ${talentlens.services.resume}
               predicates:
                 - Path=/api/v1/candidates/*/resumes
             - id: ats-service
-              uri: ${ATS_SERVICE_URL:http://localhost:8081}
+              uri: ${talentlens.services.ats}
               predicates:
-                - Path=/api/v1/jobs/**,/api/v1/candidates/**,/api/v1/applications/**
+                - Path=/api/v1/jobs/**,/api/v1/candidates/**,/api/v1/applications/**,/api/v1/privacy/**
             - id: resume-service
-              uri: ${RESUME_SERVICE_URL:http://localhost:8082}
+              uri: ${talentlens.services.resume}
               predicates:
                 - Path=/api/v1/resumes/**
             - id: matching-service
-              uri: ${MATCHING_SERVICE_URL:http://localhost:8083}
+              uri: ${talentlens.services.matching}
               predicates:
                 - Path=/api/v1/matching/**
             - id: evaluation-service
-              uri: ${EVALUATION_SERVICE_URL:http://localhost:8084}
+              uri: ${talentlens.services.evaluation}
               predicates:
                 - Path=/api/v1/evaluation/**
+
+talentlens:
+  services:
+    ats: ${ATS_SERVICE_URL:http://localhost:8081}
+    resume: ${RESUME_SERVICE_URL:http://localhost:8082}
+    matching: ${MATCHING_SERVICE_URL:http://localhost:8083}
+    evaluation: ${EVALUATION_SERVICE_URL:http://localhost:8084}
+  gateway:
+    # Per user, or per address without a login. Counted in memory, so each gateway instance counts alone.
+    rate-limit:
+      requests-per-second: ${RATE_LIMIT_PER_SECOND:20}
+      burst: ${RATE_LIMIT_BURST:100}
+    # Web pages that may call the API from a browser, separated by commas. None by default.
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:}
 
 server:
   port: ${SERVER_PORT:8080}

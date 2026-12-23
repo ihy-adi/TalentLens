@@ -174,6 +174,8 @@ Services never publish to Kafka directly inside business logic. Instead:
 2. A scheduled relay (every 500 ms) reads unpublished rows, publishes to Kafka, marks them published.
 3. Consumers record processed `event_id`s in `processed_events` and skip duplicates.
 
+Sent events are removed after 7 days, and processed event IDs after 30, which is longer than Kafka keeps messages (7 days).
+
 This guarantees no lost events and no "event published but transaction rolled back."
 
 ### Event envelope
@@ -203,19 +205,28 @@ Topics are named per aggregate: `ats.job`, `ats.application`, `ats.candidate`, `
 
 - `matching-service` never receives name, email, phone, photo, date of birth, gender, address or nationality. The Elasticsearch profile contains only skills, experience, education level and resume text with contact details stripped.
 - Every match score stores its inputs, weights and `algorithm_version`, so any decision can be audited later.
-- Candidate deletion propagates through a `CandidateDeleted` event; each service removes its copy. `resume-service` deletes the rows at once and the files from a retried job, so an object store outage delays the erasure but cannot lose it. Events already in Kafka remain until the topic's retention expires.
+- An admin can erase a candidate, or create a link with which the candidate, who has no account, sees and erases their own data (valid 7 days, only a hash is stored).
+- Candidate deletion propagates through a `CandidateDeleted` event; each service removes its copy. `resume-service` deletes the rows at once and the files from a retried job, so an object store outage delays the erasure but cannot lose it. Events already in Kafka remain until the topic's retention (7 days) expires.
 - Anonymization is rule-based. It removes the header block, personal, education and reference sections, the candidate's name, contact lines, links and years, but unusual layouts can still let a detail through.
-- A retention job removes candidate data after a configurable period (default 24 months after the last activity).
+- A retention job removes candidate data after a configurable period (`CANDIDATE_RETENTION`, default 24 months after the last activity).
 
 ### Errors
 
 All services return [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details via Spring's `ProblemDetail`. See [API design](04-api-design.md#error-format).
 
+### Gateway
+
+- Limits requests per user, or per address without a login: 20 per second after a burst of 100 (`429` with `Retry-After`). Counted in memory, so each gateway instance counts alone.
+- Answers `503` when a service is down and `504` when it takes over 30 seconds, in the usual error format.
+- `GET /applications/{id}/decision-view` combines the application, its match score and the interview summary. If matching or evaluation does not answer within 3 seconds, its part is missing and named.
+- Browsers may call the API only from the origins in `CORS_ALLOWED_ORIGINS` (none by default).
+
 ### Observability
 
-- `/actuator/health`, `/actuator/prometheus` on every service
-- Trace ID propagated through HTTP headers and the Kafka event envelope
-- Structured JSON logs that include `traceId`, `userId`, `service`
+- `/actuator/health` on every service, used by the Compose health checks; `/actuator/prometheus` with a token
+- `talentlens.outbox.oldest.unsent` (age of the oldest unsent event) and `talentlens.events.dead.lettered` are the metrics to alert on
+- One trace ID per request, in logs, error bodies and events. It is passed on in HTTP headers and Kafka messages, and stored with queued resumes and scores, so background work continues it. Spans are not exported
+- Logs are JSON (Elastic Common Schema) in Compose and plain text otherwise
 
 ## Key decisions
 

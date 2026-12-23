@@ -1,5 +1,8 @@
 package com.talentlens.common.security;
 
+import java.util.stream.Stream;
+
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -51,10 +54,12 @@ public class ResourceServerSecurityAutoConfiguration {
     @ConditionalOnMissingBean(SecurityFilterChain.class)
     public SecurityFilterChain talentLensSecurityFilterChain(HttpSecurity http,
                                                              KeycloakRealmRoleConverter roleConverter,
-                                                             ProblemDetailsSecurityHandler problemHandler) {
+                                                             ProblemDetailsSecurityHandler problemHandler,
+                                                             ObjectProvider<PublicEndpoints> publicEndpoints) {
         JwtAuthenticationConverter jwtConverter = new JwtAuthenticationConverter();
         jwtConverter.setJwtGrantedAuthoritiesConverter(roleConverter);
 
+        String[] publicPosts = publicEndpoints.stream().flatMap(e -> Stream.of(e.postPaths())).toArray(String[]::new);
         http
                 // Stateless bearer-token API: no cookies or sessions, so CSRF protection does not apply.
                 .csrf(csrf -> csrf.disable())
@@ -62,6 +67,7 @@ public class ResourceServerSecurityAutoConfiguration {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, PUBLIC_PATHS).permitAll()
                         .requestMatchers("/error").permitAll()
+                        .requestMatchers(HttpMethod.POST, publicPosts).permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter))

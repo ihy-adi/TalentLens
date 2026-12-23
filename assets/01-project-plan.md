@@ -50,7 +50,7 @@ Each phase ends with something runnable and demoable.
 | 2: resume parsing | 3 | Done |
 | 3: matching and ranking | 4 | Done |
 | 4: scorecards | 5 | Done |
-| 5: hardening and polish | 6 | Not started |
+| 5: hardening and polish | 6 | Done |
 
 ### Phase 0: foundations
 
