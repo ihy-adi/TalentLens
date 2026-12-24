@@ -7,8 +7,6 @@ TalentLens is a Java backend that helps recruiters choose candidates. It combine
 3. **Matching and ranking**: score candidates against a job, with an explanation for every score
 4. **Structured scorecards**: rubric-based interview feedback, aggregated into a hiring signal
 
-> "TalentLens" is a working name. Rename it whenever you like.
-
 ## Run it
 
 You need only [Docker](https://docs.docker.com/get-docker/), with about 4 GB of memory for it.
